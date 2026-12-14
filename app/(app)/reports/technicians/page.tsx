@@ -1,7 +1,6 @@
 
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
-
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -16,58 +15,55 @@ export default async function TechnicianReportPage() {
 
   const orgId = session.user.orgId;
 
-  const technicians = await prisma.user.findMany({
-    where: {
-      orgId,
-      employee: {
-        role: {
-          name: "Technician",
-        },
-      },
-    },
-    select: {
-      id: true,
-      name: true,
-      employee: {
-        select: {
-          role: {
-            select: {
-              name: true,
-            },
+  // Fetch technicians from the User model.
+  // DispatchJob.technician is related to User, not CrewMember.
+ const technicians = await prisma.crewMember.findMany({
+  where: {
+    orgId,
+    active: true,
+  },
+  select: {
+    id: true,
+    name: true,
+    phone: true,
+    email: true,
+    role: true,
+    dispatchJobs: {
+      where: {
+        dispatchBoard: {
+          is: {
+            orgId,
           },
         },
       },
-      dispatchJobs: {
-        select: {
-          id: true,
-          status: true,
-        },
+      select: {
+        id: true,
+        status: true,
       },
     },
-    orderBy: {
-      name: "asc",
-    },
-  });
-
-  // Calculate assignments from technician records
+  },
+});
+  // Calculate technician assignments
   const technicianStats = technicians.map((technician) => {
     const assignedJobs = technician.dispatchJobs.length;
 
     const completed = technician.dispatchJobs.filter(
-      (dispatch) => dispatch.status === "completed"
+      (dispatch) =>
+        dispatch.status.toLowerCase() === "completed"
     ).length;
 
     const notCompleted = assignedJobs - completed;
 
     return {
-      ...technician,
+      id: technician.id,
+      name: technician.name,
       assignedJobs,
       completed,
       notCompleted,
     };
   });
 
-  // Organization technician metrics
+  // Organization metrics
   const totalTechnicians = technicianStats.length;
 
   const dispatchJobs = technicianStats.reduce(
@@ -97,7 +93,6 @@ export default async function TechnicianReportPage() {
 
       {/* Header */}
       <div className="flex items-center justify-between">
-
         <div>
           <h1 className="text-4xl md:text-5xl font-bold">
             Technician Report
@@ -114,47 +109,34 @@ export default async function TechnicianReportPage() {
         >
           Back
         </Link>
-
       </div>
 
       {/* KPI Cards */}
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
 
         <div className="rounded-3xl border bg-white p-6">
-          <p className="text-slate-500">
-            Total Technicians
-          </p>
-
+          <p className="text-slate-500">Total Technicians</p>
           <h2 className="mt-3 text-4xl font-bold">
             {totalTechnicians}
           </h2>
         </div>
 
         <div className="rounded-3xl border bg-white p-6">
-          <p className="text-slate-500">
-            Assigned Jobs
-          </p>
-
+          <p className="text-slate-500">Assigned Jobs</p>
           <h2 className="mt-3 text-4xl font-bold text-blue-600">
             {dispatchJobs}
           </h2>
         </div>
 
         <div className="rounded-3xl border bg-white p-6">
-          <p className="text-slate-500">
-            Completed Jobs
-          </p>
-
+          <p className="text-slate-500">Completed Jobs</p>
           <h2 className="mt-3 text-4xl font-bold text-green-600">
             {completedJobs}
           </h2>
         </div>
 
         <div className="rounded-3xl border bg-white p-6">
-          <p className="text-slate-500">
-            Not Completed
-          </p>
-
+          <p className="text-slate-500">Not Completed</p>
           <h2 className="mt-3 text-4xl font-bold text-orange-600">
             {notCompletedJobs}
           </h2>
@@ -166,35 +148,32 @@ export default async function TechnicianReportPage() {
       <div className="grid gap-6 lg:grid-cols-2">
 
         <div className="rounded-3xl border bg-white p-8">
-
           <h2 className="mb-6 text-2xl font-bold">
             Technician Summary
           </h2>
 
           <dl className="space-y-5">
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Total Technicians</dt>
-              <dd className="font-semibold">
-                {totalTechnicians}
-              </dd>
+              <dd className="font-semibold">{totalTechnicians}</dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Total Assigned Jobs</dt>
               <dd className="font-semibold text-blue-600">
                 {dispatchJobs}
               </dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Completed Jobs</dt>
               <dd className="font-semibold text-green-600">
                 {completedJobs}
               </dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Not Completed</dt>
               <dd className="font-semibold text-orange-600">
                 {notCompletedJobs}
@@ -202,40 +181,38 @@ export default async function TechnicianReportPage() {
             </div>
 
           </dl>
-
         </div>
 
         {/* Performance Metrics */}
         <div className="rounded-3xl border bg-white p-8">
-
           <h2 className="mb-6 text-2xl font-bold">
             Performance Metrics
           </h2>
 
           <dl className="space-y-5">
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Average Jobs / Technician</dt>
               <dd className="font-semibold">
                 {averageJobs.toFixed(1)}
               </dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Completion Rate</dt>
               <dd className="font-semibold text-green-600">
                 {completionRate.toFixed(1)}%
               </dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Completed Assignments</dt>
               <dd className="font-semibold text-green-600">
                 {completedJobs}
               </dd>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex justify-between">
               <dt>Remaining Assignments</dt>
               <dd className="font-semibold text-orange-600">
                 {notCompletedJobs}
@@ -243,7 +220,6 @@ export default async function TechnicianReportPage() {
             </div>
 
           </dl>
-
         </div>
 
       </div>
@@ -251,8 +227,7 @@ export default async function TechnicianReportPage() {
       {/* Technician Performance Table */}
       <div className="overflow-hidden rounded-3xl border bg-white">
 
-        <div className="border-b px-6 md:px-8 py-6">
-
+        <div className="border-b px-6 py-6 md:px-8">
           <h2 className="text-2xl font-bold">
             Technician Performance
           </h2>
@@ -260,37 +235,19 @@ export default async function TechnicianReportPage() {
           <p className="mt-1 text-sm text-slate-500">
             Individual technician assignment and completion statistics.
           </p>
-
         </div>
 
         <div className="overflow-x-auto">
-
           <table className="min-w-full">
 
             <thead className="border-b bg-slate-50">
-
               <tr>
-                <th className="px-6 py-4 text-left">
-                  Technician
-                </th>
-
-                <th className="px-6 py-4 text-right">
-                  Assigned Jobs
-                </th>
-
-                <th className="px-6 py-4 text-right">
-                  Completed
-                </th>
-
-                <th className="px-6 py-4 text-right">
-                  Not Completed
-                </th>
-
-                <th className="px-6 py-4 text-right">
-                  Actions
-                </th>
+                <th className="px-6 py-4 text-left">Technician</th>
+                <th className="px-6 py-4 text-right">Assigned Jobs</th>
+                <th className="px-6 py-4 text-right">Completed</th>
+                <th className="px-6 py-4 text-right">Not Completed</th>
+                <th className="px-6 py-4 text-right">Actions</th>
               </tr>
-
             </thead>
 
             <tbody>
@@ -307,21 +264,18 @@ export default async function TechnicianReportPage() {
               )}
 
               {technicianStats.map((technician) => (
-
                 <tr
                   key={technician.id}
                   className="border-t hover:bg-slate-50"
                 >
 
                   <td className="px-6 py-4">
-
                     <Link
                       href={`/users/${technician.id}`}
                       className="font-medium text-blue-600 hover:underline"
                     >
                       {technician.name || "Unnamed Technician"}
                     </Link>
-
                   </td>
 
                   <td className="px-6 py-4 text-right">
@@ -337,26 +291,20 @@ export default async function TechnicianReportPage() {
                   </td>
 
                   <td className="px-6 py-4 text-right">
-
                     <Link
                       href={`/users/${technician.id}`}
                       className="font-medium text-blue-600 hover:underline"
                     >
                       View
                     </Link>
-
                   </td>
 
                 </tr>
-
               ))}
 
             </tbody>
-
           </table>
-
         </div>
-
       </div>
 
     </div>

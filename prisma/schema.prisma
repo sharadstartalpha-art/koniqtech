@@ -475,9 +475,7 @@ model User {
 
   fleetInspections FleetInspection[]
 
-  dispatchJobs DispatchJob[]
-
-  routeOptimizations RouteOptimization[]
+   routeOptimizations RouteOptimization[]
 
   createdDemoSchedules DemoSchedule[] @relation("DemoScheduleCreator")
 
@@ -1559,6 +1557,12 @@ model CrewMember {
   organization Organization @relation(fields: [orgId], references: [id])
 
   assignments CrewAssignment[]
+
+  // Dispatch assignments
+  dispatchJobs DispatchJob[]
+
+  @@index([orgId])
+  @@index([orgId, active])
 }
 
 model CloseoutPackage {
@@ -5552,27 +5556,34 @@ model DispatchJob {
 
   jobId String
 
+  // Now references CrewMember instead of User
   technicianId String?
 
   vehicleId String?
 
-  priority String
+  priority String @default("medium")
 
   estimatedArrival DateTime?
 
-  status String
+  status String @default("scheduled")
+
+  notes String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  notes     String?
 
-  dispatchBoard DispatchBoard @relation(fields: [dispatchBoardId], references: [id])
+  dispatchBoard DispatchBoard @relation(fields: [dispatchBoardId],references: [id],onDelete: Cascade)
 
-  job Job @relation(fields: [jobId], references: [id])
+  job Job @relation(fields: [jobId],references: [id],onDelete: Cascade)
 
-  technician User? @relation(fields: [technicianId], references: [id])
+  technician CrewMember? @relation(fields: [technicianId],references: [id],onDelete: SetNull)
 
-  vehicle FleetVehicle? @relation(fields: [vehicleId], references: [id])
+  vehicle FleetVehicle? @relation(fields: [vehicleId],references: [id],onDelete: SetNull)
+
+  @@index([dispatchBoardId])
+  @@index([jobId])
+  @@index([technicianId])
+  @@index([vehicleId])
 }
 
 model RouteOptimization {

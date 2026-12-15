@@ -1,155 +1,225 @@
-import prisma from "@/shared/lib/prisma"
-import { auth } from "@/auth"
+import prisma from "@/shared/lib/prisma";
+import { auth } from "@/auth";
 
-import { notFound, redirect } from "next/navigation"
+import { notFound, redirect } from "next/navigation";
 
-import JobForm from "../../create/JobForm"
+import JobForm from "../../create/JobForm";
 
-export const dynamic = "force-dynamic"
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{
-    id: string
-  }>
+    id: string;
+  }>;
 }
 
-export default async function EditJobPage({
-  params,
-}: PageProps) {
+const JOB_STATUSES = [
+  "scheduled",
+  "in_progress",
+  "completed",
+  "cancelled",
+] as const;
 
-  const session = await auth()
+function parseOptionalDate(value: FormDataEntryValue | null): Date | null {
+  const raw = value?.toString().trim();
+  if (!raw) return null;
 
-  const orgId =
-    (session?.user as any)?.orgId
+  // JobForm date inputs submit YYYY-MM-DD. Use a stable UTC date
+  // to avoid changing the selected calendar day across server timezones.
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T00:00:00.000Z`)
+    : new Date(raw);
 
-  if (!orgId) {
-    redirect("/login")
+  if (Number.isNaN(date.getTime())) {
+    throw new Error("Please enter a valid job date.");
   }
 
-  const { id } = await params
+  return date;
+}
 
-  const job =
-    await prisma.job.findFirst({
+export default async function EditJobPage({ params }: PageProps) {
+  const session = await auth();
+  const orgId = (session?.user as any)?.orgId as string | undefined;
 
-      where: {
-        id,
-        orgId,
-      },
+  if (!session?.user || !orgId) {
+    redirect("/login");
+  }
 
-      include: {
+  const { id } = await params;
 
-        customer: true,
-
-        technician: true,
-
-        quote: true,
-
-      },
-
-    })
+  const job = await prisma.job.findFirst({
+    where: {
+      id,
+      orgId,
+    },
+    include: {
+      customer: true,
+      technician: true,
+      quote: true,
+    },
+  });
 
   if (!job) {
-    notFound()
+    notFound();
   }
 
-  const customers =
-    await prisma.customer.findMany({
-
+  const [customers, technicians, quotes] = await Promise.all([
+    prisma.customer.findMany({
+      where: { orgId },
+      orderBy: { firstName: "asc" },
+    }),
+    prisma.user.findMany({
       where: {
         orgId,
+        OR: [
+          { status: "active" },
+          ...(job.technicianId ? [{ id: job.technicianId }] : []),
+        ],
       },
+      orderBy: { name: "asc" },
+    }),
+    prisma.quote.findMany({
+      where: { orgId },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
-      orderBy: {
-        firstName: "asc",
-      },
+  async function updateJob(formData: FormData): Promise<void> {
+    "use server";
 
-    })
+    const currentSession = await auth();
+    const currentOrgId = (currentSession?.user as any)?.orgId as
+      | string
+      | undefined;
 
-  const technicians =
-    await prisma.user.findMany({
+    if (!currentSession?.user || !currentOrgId) {
+      redirect("/login");
+    }
 
+    const title = formData.get("title")?.toString().trim() ?? "";
+    const customerId = formData.get("customerId")?.toString().trim() ?? "";
+    const technicianId =
+      formData.get("technicianId")?.toString().trim() ?? "";
+    const quoteId = formData.get("quoteId")?.toString().trim() ?? "";
+    const submittedStatus =
+      formData.get("status")?.toString().trim() ?? "scheduled";
+    const notes = formData.get("notes")?.toString().trim() ?? "";
+
+    if (!title || !customerId) {
+      throw new Error("Job title and customer are required.");
+    }
+
+    if (!(JOB_STATUSES as readonly string[]).includes(submittedStatus)) {
+      throw new Error("The selected job status is invalid.");
+    }
+
+    const status = submittedStatus as (typeof JOB_STATUSES)[number];
+    const scheduledDate = parseOptionalDate(formData.get("scheduledDate"));
+    const enteredCompletedDate = parseOptionalDate(
+      formData.get("completedDate")
+    );
+    const completedDate =
+      status === "completed"
+        ? enteredCompletedDate ?? new Date()
+        : null;
+
+    // Validate every selected relation against the current organization.
+    const selectedCustomer = await prisma.customer.findFirst({
       where: {
-        orgId,
-        status: "active",
+        id: customerId,
+        orgId: currentOrgId,
       },
+      select: { id: true },
+    });
 
-      orderBy: {
-        name: "asc",
-      },
+    if (!selectedCustomer) {
+      throw new Error("The selected customer was not found in this organization.");
+    }
 
-    })
+    if (technicianId) {
+      const selectedTechnician = await prisma.user.findFirst({
+        where: {
+          id: technicianId,
+          orgId: currentOrgId,
+        },
+        select: { id: true },
+      });
 
-  const quotes =
-    await prisma.quote.findMany({
+      if (!selectedTechnician) {
+        throw new Error("The selected technician was not found in this organization.");
+      }
+    }
 
+    if (quoteId) {
+      const selectedQuote = await prisma.quote.findFirst({
+        where: {
+          id: quoteId,
+          orgId: currentOrgId,
+          customerId,
+        },
+        select: { id: true },
+      });
+
+      if (!selectedQuote) {
+        throw new Error("The selected quote does not belong to this customer and organization.");
+      }
+    }
+
+    const result = await prisma.job.updateMany({
       where: {
-        orgId,
+        id,
+        orgId: currentOrgId,
       },
-
-      orderBy: {
-        createdAt: "desc",
+      data: {
+        title,
+        customerId,
+        technicianId: technicianId || null,
+        quoteId: quoteId || null,
+        status,
+        scheduledDate,
+        completedDate,
+        notes: notes || null,
       },
+    });
 
-    })
+    if (result.count !== 1) {
+      notFound();
+    }
+
+    redirect(`/jobs/${id}`);
+  }
 
   return (
-
-    <div className="max-w-5xl mx-auto space-y-8">
-
+    <div className="mx-auto max-w-5xl space-y-8 px-4 sm:px-6">
       <div>
-
-        <h1 className="text-4xl font-semibold">
-          Edit Job
-        </h1>
-
+        <h1 className="text-3xl font-semibold sm:text-4xl">Edit Job</h1>
         <p className="mt-2 text-slate-500">
-          Update job information, technician assignment,
-          schedule and project details.
+          Update job information, technician assignment, schedule and project details.
         </p>
-
       </div>
 
-            <JobForm
-
-              customers={customers}
-
-              technicians={technicians}
-
-              quotes={quotes}
-
-              job={{
-                  id: job.id,
-
-                  title: job.title,
-
-                  customerId: job.customerId,
-
-                  technicianId: job.technicianId ?? "",
-
-                  quoteId: job.quoteId ?? "",
-
-                  status: job.status,
-
-                  scheduledDate: job.scheduledDate
-                      ? job.scheduledDate
-                          .toISOString()
-                          .split("T")[0]
-                      : "",
-
-                  completedDate: job.completedDate
-                      ? job.completedDate
-                          .toISOString()
-                          .split("T")[0]
-                      : "",
-
-                  notes: job.notes ?? "",
-              }} action={function (formData: FormData): void | Promise<void> {
-                  throw new Error("Function not implemented.")
-              } } submitLabel={""}
+      <JobForm
+        customers={customers}
+        technicians={technicians}
+        quotes={quotes}
+        job={{
+          id: job.id,
+          title: job.title,
+          customerId: job.customerId,
+          technicianId: job.technicianId ?? "",
+          quoteId: job.quoteId ?? "",
+          status: job.status,
+          scheduledDate: job.scheduledDate
+            ? job.scheduledDate.toISOString().split("T")[0]
+            : "",
+          completedDate: job.completedDate
+            ? job.completedDate.toISOString().split("T")[0]
+            : "",
+          notes: job.notes ?? "",
+        }}
+        action={updateJob}
+        submitLabel="Save Changes"
       />
-
-          </div>
-
-  )
-
+    </div>
+  );
 }

@@ -106,24 +106,19 @@ export default async function EditDispatchPage({
 
   ] = await Promise.all([
 
-    prisma.user.findMany({
-
-      where: {
-        orgId,
-      },
-
-      select: {
-
-        id: true,
-        name: true,
-
-      },
-
-      orderBy: {
-        name: "asc",
-      },
-
-    }),
+   prisma.crewMember.findMany({
+  where: {
+    orgId,
+    active: true,
+  },
+  select: {
+    id: true,
+    name: true,
+  },
+  orderBy: {
+    name: "asc",
+  },
+}),
 
     prisma.fleetVehicle.findMany({
 

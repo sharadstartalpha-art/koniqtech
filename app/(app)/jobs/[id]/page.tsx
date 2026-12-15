@@ -78,6 +78,31 @@ export default async function JobDetailsPage({
 
         technician: true,
 
+        // The latest dispatch assignment is the source of truth for
+        // technician, vehicle, ETA and dispatch status on this job.
+        dispatchJobs: {
+          where: {
+            dispatchBoard: {
+              is: { orgId },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+          take: 1,
+          include: {
+            dispatchBoard: {
+              select: {
+                id: true,
+                title: true,
+                dispatchDate: true,
+              },
+            },
+            technician: true,
+            vehicle: true,
+          },
+        },
+
         quote: true,
 
         invoices: {
@@ -139,6 +164,14 @@ export default async function JobDetailsPage({
     notFound()
 
   }
+
+  // When a dispatch record exists, use its CrewMember assignment.
+  // Fall back to the legacy Job.technician (User) relation only for
+  // jobs that have not yet been added to a dispatch board.
+  const latestDispatch = job.dispatchJobs[0] ?? null
+  const displayedTechnician = latestDispatch
+    ? latestDispatch.technician
+    : job.technician
 
   const completedTasks =
     job.tasks.filter(
@@ -660,7 +693,7 @@ export default async function JobDetailsPage({
 
                 <p className="mt-1 font-semibold">
 
-                  {job.technician?.name ||
+                  {displayedTechnician?.name ||
                     "Unassigned"}
 
                 </p>
@@ -675,7 +708,7 @@ export default async function JobDetailsPage({
 
                 <p className="mt-1">
 
-                  {job.technician?.email ||
+                  {displayedTechnician?.email ||
                     "-"}
 
                 </p>
@@ -690,12 +723,68 @@ export default async function JobDetailsPage({
 
                 <p className="mt-1">
 
-                  {job.technician?.phone ||
+                  {displayedTechnician?.phone ||
                     "-"}
 
                 </p>
 
               </div>
+
+              {latestDispatch && (
+                <div className="space-y-4 border-t pt-4">
+                  <div>
+                    <p className="text-sm text-slate-500">
+                      Dispatch Status
+                    </p>
+                    <span className="mt-1 inline-flex rounded-full bg-blue-100 px-3 py-1 text-sm font-medium capitalize text-blue-700">
+                      {latestDispatch.status.replaceAll("_", " ")}
+                    </span>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-slate-500">
+                      Vehicle
+                    </p>
+                    <p className="mt-1 font-medium">
+                      {latestDispatch.vehicle
+                        ? `${latestDispatch.vehicle.name} (${latestDispatch.vehicle.vehicleNumber})`
+                        : "No vehicle assigned"}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-slate-500">
+                      Priority
+                    </p>
+                    <p className="mt-1 font-medium capitalize">
+                      {latestDispatch.priority}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-slate-500">
+                      Estimated Arrival
+                    </p>
+                    <p className="mt-1 font-medium">
+                      {latestDispatch.estimatedArrival
+                        ? latestDispatch.estimatedArrival.toLocaleString()
+                        : "Not set"}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-slate-500">
+                      Dispatch Board
+                    </p>
+                    <Link
+                      href={`/dispatch/${latestDispatch.dispatchBoard.id}`}
+                      className="mt-1 inline-block font-medium text-blue-600 hover:underline"
+                    >
+                      {latestDispatch.dispatchBoard.title}
+                    </Link>
+                  </div>
+                </div>
+              )}
 
             </div>
 

@@ -1,181 +1,172 @@
+import prisma from "@/shared/lib/prisma"
+import { cookies } from "next/headers"
+import { NextResponse } from "next/server"
 
-import { NextResponse } from "next/server";
-import { auth } from "@/auth";
-import prisma from "@/shared/lib/prisma";
-import {
-  canView,
-  canCreate,
-  type Permission,
-} from "@/shared/lib/permissions";
+export async function GET(){
 
-async function getAuthorizedUser() {
-  const session = await auth();
+const store=await cookies()
 
-  if (
-    !session?.user?.id ||
-    !session.user.orgId ||
-    session.user.status !== "active"
-  ) {
-    return {
-      error: NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      ),
-    };
-  }
+const email=
 
-  const user = await prisma.user.findFirst({
-    where: {
-      id: session.user.id,
-      orgId: session.user.orgId,
-      status: "active",
-    },
-    include: {
-      organizationRole: {
-        include: {
-          permissions: true,
-        },
-      },
-    },
-  });
+store.get("token")?.value
 
-  if (!user) {
-    return {
-      error: NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      ),
-    };
-  }
+const user=
 
-  const permissions: Permission[] =
-    user.organizationRole?.permissions ?? [];
+await prisma.user.findUnique({
 
-  const isOwner =
-    user.organizationRole?.name?.toLowerCase() === "owner";
+where:{email}
 
-  return {
-    user,
-    permissions,
-    isOwner,
-  };
+})
+
+if(!user){
+
+return NextResponse.json([])
+
 }
 
-export async function GET() {
-  try {
-    const result = await getAuthorizedUser();
+const leads=
 
-    if ("error" in result) {
-      return result.error;
-    }
+await prisma.lead.findMany({
 
-    const { user, permissions, isOwner } = result;
+where:{
 
-    if (!canView(permissions, "Leads", isOwner)) {
-      return NextResponse.json(
-        { error: "You do not have permission to view leads." },
-        { status: 403 }
-      );
-    }
+orgId:user.orgId
 
-    const leads = await prisma.lead.findMany({
-      where: {
-        orgId: user.orgId,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
+},
 
-    return NextResponse.json(leads);
-  } catch (error) {
-    console.error("GET leads error:", error);
+orderBy:{
 
-    return NextResponse.json(
-      { error: "Failed to retrieve leads." },
-      { status: 500 }
-    );
-  }
+createdAt:"desc"
+
 }
 
-export async function POST(req: Request) {
-  try {
-    const result = await getAuthorizedUser();
+})
 
-    if ("error" in result) {
-      return result.error;
-    }
+return NextResponse.json(leads)
 
-    const { user, permissions, isOwner } = result;
+}
 
-    if (!canCreate(permissions, "Leads", isOwner)) {
-      return NextResponse.json(
-        { error: "You do not have permission to create leads." },
-        { status: 403 }
-      );
-    }
+export async function POST(
 
-    const body = await req.json();
+req:Request
 
-    const firstName = String(
-      body.firstName ?? body.name ?? ""
-    ).trim();
+){
 
-    if (!firstName) {
-      return NextResponse.json(
-        { error: "Lead name is required." },
-        { status: 400 }
-      );
-    }
+const body=
 
-    const location = await prisma.organizationLocation.findFirst({
-      where: {
-        orgId: user.orgId,
-        active: true,
-      },
-      orderBy: [
-        { isDefault: "desc" },
-        { createdAt: "asc" },
-      ],
-      select: {
-        id: true,
-      },
-    });
+await req.json()
 
-    if (!location) {
-      return NextResponse.json(
-        {
-          error:
-            "No active location is configured for this organization.",
-        },
-        { status: 400 }
-      );
-    }
+const store=
 
-    const lead = await prisma.lead.create({
-      data: {
-        orgId: user.orgId,
-        locationId: location.id,
-        firstName,
-        lastName: String(body.lastName ?? "").trim(),
-        email: body.email
-          ? String(body.email).trim()
-          : null,
-        phone: body.phone
-          ? String(body.phone).trim()
-          : null,
-        status: body.status || "new",
-        source: body.source || "website",
-      },
-    });
+await cookies()
 
-    return NextResponse.json(lead, { status: 201 });
-  } catch (error) {
-    console.error("POST lead error:", error);
+const email=
 
-    return NextResponse.json(
-      { error: "Failed to create lead." },
-      { status: 500 }
-    );
+store.get(
+
+"token"
+
+)?.value
+
+const user=
+
+await prisma.user.findUnique({
+
+where:{email}
+
+})
+
+if(!user){
+
+return NextResponse.json(
+
+{
+
+error:"Unauthorized"
+
+},
+
+{
+
+status:401
+
+}
+
+)
+
+}
+
+// Get the organization's active default location
+const location = await prisma.organizationLocation.findFirst({
+  where: {
+    orgId: user.orgId,
+    active: true
+  },
+  orderBy: [
+    { isDefault: "desc" },
+    { createdAt: "asc" }
+  ],
+  select: {
+    id: true
   }
+})
+
+if (!location) {
+  return NextResponse.json(
+    {
+      error: "No active location is configured for this organization."
+    },
+    {
+      status: 400
+    }
+  )
+}
+
+const lead =
+await prisma.lead.create({
+
+  data: {
+
+    orgId: user.orgId,
+
+    locationId: location.id,
+
+    firstName:
+      body.firstName ||
+      body.name ||
+      "Lead",
+
+    lastName:
+      body.lastName ||
+      "",
+
+    email:
+      body.email ||
+      null,
+
+    phone:
+      body.phone ||
+      null,
+
+    status:
+      body.status ||
+      "new",
+
+    source:
+      body.source ||
+      "website"
+
+  }
+
+})
+
+
+
+
+return NextResponse.json(
+
+lead
+
+)
+
 }

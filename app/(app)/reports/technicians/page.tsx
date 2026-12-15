@@ -271,7 +271,7 @@ export default async function TechnicianReportPage() {
 
                   <td className="px-6 py-4">
                     <Link
-                      href={`/users/${technician.id}`}
+                      href={`/crew/${technician.id}`}
                       className="font-medium text-blue-600 hover:underline"
                     >
                       {technician.name || "Unnamed Technician"}
@@ -292,7 +292,7 @@ export default async function TechnicianReportPage() {
 
                   <td className="px-6 py-4 text-right">
                     <Link
-                      href={`/users/${technician.id}`}
+                      href={`/crew/${technician.id}`}
                       className="font-medium text-blue-600 hover:underline"
                     >
                       View

@@ -1,161 +1,118 @@
-import prisma from "@/shared/lib/prisma"
-import { auth } from "@/auth"
+
+import prisma from "@/shared/lib/prisma";
+import { auth } from "@/auth";
 import {
+  canView,
   canCreate,
   canEdit,
   canDelete,
 } from "@/shared/lib/permissions";
 import type { Permission } from "@/shared/lib/permissions";
-import DataTable from "@/components/DataTable"
-import { redirect } from "next/navigation"
+import DataTable from "@/components/DataTable";
+import { redirect } from "next/navigation";
 
-export const dynamic="force-dynamic"
+export const dynamic = "force-dynamic";
 
-export default async function Page(){
+export default async function Page() {
+  const session = await auth();
 
-const session=
-await auth()
+  if (!session?.user?.id) {
+    redirect("/login");
+  }
 
-if (!session?.user) {
-  redirect("/login")
-}
+  const orgId = session.user.orgId;
 
+  if (!orgId) {
+    redirect("/welcome");
+  }
 
-
-const orgId =
-session.user.orgId
-
-if (!orgId) {
-  redirect("/welcome")
-}
-
-const user = await prisma.user.findUnique({
-  where: {
-    id: session.user.id,
-  },
-  include: {
-    organizationRole: {
-      include: {
-        permissions: true,
+  const user = await prisma.user.findFirst({
+    where: {
+      id: session.user.id,
+      orgId,
+      status: "active",
+    },
+    include: {
+      organizationRole: {
+        include: {
+          permissions: true,
+        },
       },
     },
-  },
-});
+  });
 
-const permissions: Permission[] =
-  (user?.organizationRole?.permissions as Permission[]) ?? [];
-
-const isOwner =
-  session.user.organizationRole === "Owner";
-
-const leads =
-await prisma.lead.findMany({
-
-  where:{
-    orgId
-  },
-
-  select:{
-    id:true,
-    firstName:true,
-    lastName:true,
-    email:true,
-    phone:true,
-    status:true
-  },
-
-  orderBy:{
-    createdAt:"desc"
+  if (!user) {
+    redirect("/login");
   }
 
-})
+  const permissions: Permission[] =
+    (user.organizationRole?.permissions as Permission[]) ?? [];
 
-return(
+  const isOwner =
+    String(
+      user.organizationRole?.name ??
+      session.user.organizationRole ??
+      ""
+    ).toLowerCase() === "owner";
 
-<DataTable
-  title="Leads"
-  buttonLabel="New Lead"
-  buttonHref="/leads/create"
-  editPath="/leads/edit"
-  onDeletePath="/api/leads"
-  rowHref="/leads"
-
-  canCreate={
-    canCreate(permissions, "Leads") || isOwner
+  // A user must have Leads > View permission to access this page.
+  if (!canView(permissions, "Leads", isOwner)) {
+    redirect("/dashboard");
   }
 
-  canEdit={
-    canEdit(permissions, "Leads") || isOwner
-  }
+  const leads = await prisma.lead.findMany({
+    where: {
+      orgId,
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+      status: true,
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+  });
 
-  canDelete={
-    canDelete(permissions, "Leads") || isOwner
-  }
-
-columns={[
-
-{
-
-key:"name",
-
-label:"Name"
-
-},
-
-{
-
-key:"email",
-
-label:"Email"
-
-},
-
-{
-
-key:"phone",
-
-label:"Phone"
-
-},
-
-{
-
-key:"status",
-
-label:"Status"
-
-}
-
-]}
-
-rows={
-
-leads.map(
-
-x=>({
-
-id:x.id,
-
-name:
-
-`${x.firstName}
-
-${x.lastName}`,
-
-email:x.email,
-
-phone:x.phone,
-
-status:x.status
-
-})
-
-)
-
-}
-
-/>
-
-)
-
+  return (
+    <DataTable
+      title="Leads"
+      buttonLabel="New Lead"
+      buttonHref="/leads/create"
+      editPath="/leads/edit"
+      onDeletePath="/api/leads"
+      rowHref="/leads"
+      canCreate={canCreate(permissions, "Leads", isOwner)}
+      canEdit={canEdit(permissions, "Leads", isOwner)}
+      canDelete={canDelete(permissions, "Leads", isOwner)}
+      columns={[
+        {
+          key: "name",
+          label: "Name",
+        },
+        {
+          key: "email",
+          label: "Email",
+        },
+        {
+          key: "phone",
+          label: "Phone",
+        },
+        {
+          key: "status",
+          label: "Status",
+        },
+      ]}
+      rows={leads.map((lead) => ({
+        id: lead.id,
+        name: `${lead.firstName} ${lead.lastName ?? ""}`.trim(),
+        email: lead.email,
+        phone: lead.phone,
+        status: lead.status,
+      }))}
+    />
+  );
 }

@@ -1,591 +1,297 @@
+
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
 import {
-  NextResponse
-} from "next/server"
-
-import { auth } from "@/auth"
-
-import prisma from "@/shared/lib/prisma"
-
-
-// ============================================================
-// TYPES
-// ============================================================
+  canView,
+  canEdit,
+  type Permission,
+} from "@/shared/lib/permissions";
 
 type RouteContext = {
-
   params: Promise<{
-    id: string
-  }>
+    id: string;
+  }>;
+};
 
+async function getLeadNoteAccess() {
+  const session = await auth();
+
+  if (
+    !session?.user?.id ||
+    !session.user.orgId ||
+    session.user.status !== "active"
+  ) {
+    return {
+      response: NextResponse.json(
+        {
+          success: false,
+          message: "Unauthorized.",
+        },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const user = await prisma.user.findFirst({
+    where: {
+      id: session.user.id,
+      orgId: session.user.orgId,
+      status: "active",
+    },
+    include: {
+      organizationRole: {
+        include: {
+          permissions: true,
+        },
+      },
+    },
+  });
+
+  if (!user) {
+    return {
+      response: NextResponse.json(
+        {
+          success: false,
+          message: "Unauthorized.",
+        },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const permissions: Permission[] =
+    user.organizationRole?.permissions ?? [];
+
+  const isOwner =
+    user.organizationRole?.name?.toLowerCase() === "owner";
+
+  return {
+    user,
+    permissions,
+    isOwner,
+  };
 }
 
+async function verifyLeadOwnership(
+  leadId: string,
+  orgId: string
+) {
+  return prisma.lead.findFirst({
+    where: {
+      id: leadId,
+      orgId,
+    },
+    select: {
+      id: true,
+    },
+  });
+}
 
-// ============================================================
 // GET LEAD NOTES
-// ============================================================
 
 export async function GET(
   _req: Request,
-  {
-    params
-  }: RouteContext
+  { params }: RouteContext
 ) {
-
   try {
+    const access = await getLeadNoteAccess();
 
-    // --------------------------------------------------------
-    // AUTH
-    // --------------------------------------------------------
+    if ("response" in access) {
+      return access.response;
+    }
 
-    const session =
-      await auth()
+    const { user, permissions, isOwner } = access;
 
-
-    if (
-      !session?.user?.id ||
-      !session.user.orgId
-    ) {
-
+    if (!canView(permissions, "Leads", isOwner)) {
       return NextResponse.json(
         {
           success: false,
-
-          message:
-            "Unauthorized."
+          message: "You do not have permission to view leads.",
         },
-        {
-          status: 401
-        }
-      )
-
+        { status: 403 }
+      );
     }
 
+    const { id: leadId } = await params;
 
-    const userId =
-      session.user.id
-
-
-    const orgId =
-      session.user.orgId
-
-
-    // --------------------------------------------------------
-    // PARAMS
-    // --------------------------------------------------------
-
-    const {
-      id: leadId
-    } =
-      await params
-
-
-    // --------------------------------------------------------
-    // VERIFY USER
-    // --------------------------------------------------------
-
-    const user =
-      await prisma.user.findFirst({
-
-        where: {
-
-          id:
-            userId,
-
-          orgId
-
-        },
-
-        select: {
-
-          id:
-            true
-
-        }
-
-      })
-
-
-    if (!user) {
-
-      return NextResponse.json(
-        {
-          success: false,
-
-          message:
-            "User not found."
-        },
-        {
-          status: 401
-        }
-      )
-
-    }
-
-
-    // --------------------------------------------------------
-    // VERIFY LEAD OWNERSHIP
-    // --------------------------------------------------------
-
-    const lead =
-      await prisma.lead.findFirst({
-
-        where: {
-
-          id:
-            leadId,
-
-          orgId
-
-        },
-
-        select: {
-
-          id:
-            true
-
-        }
-
-      })
-
+    const lead = await verifyLeadOwnership(
+      leadId,
+      user.orgId
+    );
 
     if (!lead) {
-
       return NextResponse.json(
         {
           success: false,
-
-          message:
-            "Lead not found."
+          message: "Lead not found.",
         },
-        {
-          status: 404
-        }
-      )
-
+        { status: 404 }
+      );
     }
 
-
-    // --------------------------------------------------------
-    // LOAD NOTES
-    // --------------------------------------------------------
-
-    const notes =
-      await prisma.leadNote.findMany({
-
-        where: {
-
-          leadId
-
+    const notes = await prisma.leadNote.findMany({
+      where: {
+        leadId,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      select: {
+        id: true,
+        leadId: true,
+        content: true,
+        createdAt: true,
+        createdBy: true,
+        author: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatar: true,
+          },
         },
+      },
+    });
 
-        orderBy: {
-
-          createdAt:
-            "desc"
-
-        },
-
-        select: {
-
-          id:
-            true,
-
-          leadId:
-            true,
-
-          content:
-            true,
-
-          createdAt:
-            true,
-
-          createdBy:
-            true,
-
-          author: {
-
-            select: {
-
-              id:
-                true,
-
-              name:
-                true,
-
-              email:
-                true,
-
-              avatar:
-                true
-
-            }
-
-          }
-
-        }
-
-      })
-
-
-    // --------------------------------------------------------
-    // RESPONSE
-    // --------------------------------------------------------
-
-    return NextResponse.json(
-      {
-        success: true,
-
-        notes
-      }
-    )
-
+    return NextResponse.json({
+      success: true,
+      notes,
+    });
   } catch (error) {
-
-    console.error(
-      "GET LEAD NOTES ERROR:",
-      error
-    )
-
+    console.error("GET LEAD NOTES ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-
-        message:
-          "Failed to load lead notes."
+        message: "Failed to load lead notes.",
       },
-      {
-        status: 500
-      }
-    )
-
+      { status: 500 }
+    );
   }
-
 }
 
-
-// ============================================================
 // CREATE LEAD NOTE
-// ============================================================
 
 export async function POST(
   req: Request,
-  {
-    params
-  }: RouteContext
+  { params }: RouteContext
 ) {
-
   try {
+    const access = await getLeadNoteAccess();
 
-    // --------------------------------------------------------
-    // AUTH
-    // --------------------------------------------------------
+    if ("response" in access) {
+      return access.response;
+    }
 
-    const session =
-      await auth()
+    const { user, permissions, isOwner } = access;
 
-
-    if (
-      !session?.user?.id ||
-      !session.user.orgId
-    ) {
-
+    if (!canEdit(permissions, "Leads", isOwner)) {
       return NextResponse.json(
         {
           success: false,
-
-          message:
-            "Unauthorized."
+          message: "You do not have permission to add lead notes.",
         },
-        {
-          status: 401
-        }
-      )
-
+        { status: 403 }
+      );
     }
 
+    const { id: leadId } = await params;
 
-    const userId =
-      session.user.id
-
-
-    const orgId =
-      session.user.orgId
-
-
-    // --------------------------------------------------------
-    // PARAMS
-    // --------------------------------------------------------
-
-    const {
-      id: leadId
-    } =
-      await params
-
-
-    // --------------------------------------------------------
-    // REQUEST BODY
-    // --------------------------------------------------------
-
-    const body =
-      await req.json()
-
-
-    const content =
-      typeof body.content ===
-      "string"
-        ? body.content.trim()
-        : ""
-
-
-    if (!content) {
-
-      return NextResponse.json(
-        {
-          success: false,
-
-          message:
-            "Note content is required."
-        },
-        {
-          status: 400
-        }
-      )
-
-    }
-
-
-    if (
-      content.length >
-      5000
-    ) {
-
-      return NextResponse.json(
-        {
-          success: false,
-
-          message:
-            "Note cannot exceed 5000 characters."
-        },
-        {
-          status: 400
-        }
-      )
-
-    }
-
-
-    // --------------------------------------------------------
-    // VERIFY USER
-    // --------------------------------------------------------
-
-    const user =
-      await prisma.user.findFirst({
-
-        where: {
-
-          id:
-            userId,
-
-          orgId
-
-        },
-
-        select: {
-
-          id:
-            true
-
-        }
-
-      })
-
-
-    if (!user) {
-
-      return NextResponse.json(
-        {
-          success: false,
-
-          message:
-            "User not found."
-        },
-        {
-          status: 401
-        }
-      )
-
-    }
-
-
-    // --------------------------------------------------------
-    // VERIFY LEAD OWNERSHIP
-    // --------------------------------------------------------
-
-    const lead =
-      await prisma.lead.findFirst({
-
-        where: {
-
-          id:
-            leadId,
-
-          orgId
-
-        },
-
-        select: {
-
-          id:
-            true
-
-        }
-
-      })
-
+    const lead = await verifyLeadOwnership(
+      leadId,
+      user.orgId
+    );
 
     if (!lead) {
-
       return NextResponse.json(
         {
           success: false,
-
-          message:
-            "Lead not found."
+          message: "Lead not found.",
         },
-        {
-          status: 404
-        }
-      )
-
+        { status: 404 }
+      );
     }
 
+    const body = await req.json();
 
-    // --------------------------------------------------------
-    // CREATE NOTE + ACTIVITY
-    // --------------------------------------------------------
+    const content =
+      typeof body.content === "string"
+        ? body.content.trim()
+        : "";
 
-    const note =
-      await prisma.$transaction(
-        async (tx) => {
+    if (!content) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Note content is required.",
+        },
+        { status: 400 }
+      );
+    }
 
-          const createdNote =
-            await tx.leadNote.create({
+    if (content.length > 5000) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Note cannot exceed 5000 characters.",
+        },
+        { status: 400 }
+      );
+    }
 
-              data: {
+    const note = await prisma.$transaction(async (tx) => {
+      const createdNote = await tx.leadNote.create({
+        data: {
+          leadId,
+          content,
+          createdBy: user.id,
+        },
+        select: {
+          id: true,
+          leadId: true,
+          content: true,
+          createdAt: true,
+          createdBy: true,
+          author: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatar: true,
+            },
+          },
+        },
+      });
 
-                leadId,
+      await tx.leadActivity.create({
+        data: {
+          leadId,
+          type: "note",
+          title: "A new note was added",
+        },
+      });
 
-                content,
-
-                createdBy:
-                  userId
-
-              },
-
-              select: {
-
-                id:
-                  true,
-
-                leadId:
-                  true,
-
-                content:
-                  true,
-
-                createdAt:
-                  true,
-
-                createdBy:
-                  true,
-
-                author: {
-
-                  select: {
-
-                    id:
-                      true,
-
-                    name:
-                      true,
-
-                    email:
-                      true,
-
-                    avatar:
-                      true
-
-                  }
-
-                }
-
-              }
-
-            })
-
-
-          await tx.leadActivity.create({
-
-            data: {
-
-              leadId,
-
-              type:
-                "note",
-
-              title:
-                "A new note was added"
-
-            }
-
-          })
-
-
-          return createdNote
-
-        }
-      )
-
-
-    // --------------------------------------------------------
-    // RESPONSE
-    // --------------------------------------------------------
+      return createdNote;
+    });
 
     return NextResponse.json(
       {
         success: true,
-
-        message:
-          "Note added successfully.",
-
-        note
+        message: "Note added successfully.",
+        note,
       },
-      {
-        status: 201
-      }
-    )
-
+      { status: 201 }
+    );
   } catch (error) {
-
-    console.error(
-      "CREATE LEAD NOTE ERROR:",
-      error
-    )
-
+    console.error("CREATE LEAD NOTE ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-
-        message:
-          "Failed to create lead note."
+        message: "Failed to create lead note.",
       },
-      {
-        status: 500
-      }
-    )
-
+      { status: 500 }
+    );
   }
-
 }

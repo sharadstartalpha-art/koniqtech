@@ -1,206 +1,330 @@
-import { auth } from "@/auth"
-import prisma from "@/shared/lib/prisma"
-import { LeadStatus } from "@prisma/client"
-import { NextRequest, NextResponse } from "next/server"
+
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
+import { LeadStatus } from "@prisma/client";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  canEdit,
+  canDelete,
+  type Permission,
+} from "@/shared/lib/permissions";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+async function getLeadAccess() {
+  const session = await auth();
+
+  if (
+    !session?.user?.id ||
+    !session.user.orgId ||
+    session.user.status !== "active"
+  ) {
+    return {
+      response: NextResponse.json(
+        { success: false, message: "Unauthorized." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const user = await prisma.user.findFirst({
+    where: {
+      id: session.user.id,
+      orgId: session.user.orgId,
+      status: "active",
+    },
+    include: {
+      organizationRole: {
+        include: {
+          permissions: true,
+        },
+      },
+    },
+  });
+
+  if (!user) {
+    return {
+      response: NextResponse.json(
+        { success: false, message: "Unauthorized." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const permissions: Permission[] =
+    user.organizationRole?.permissions ?? [];
+
+  const isOwner =
+    user.organizationRole?.name?.toLowerCase() === "owner";
+
+  return {
+    user,
+    permissions,
+    isOwner,
+  };
+}
+
+async function findLead(id: string, orgId: string) {
+  return prisma.lead.findFirst({
+    where: {
+      id,
+      orgId,
+    },
+  });
+}
+
+function isValidStatus(value: string): value is LeadStatus {
+  return Object.values(LeadStatus).includes(value as LeadStatus);
+}
+
+// UPDATE LEAD - FORM DATA
 
 export async function POST(
   req: NextRequest,
-  {
-    params,
-  }: {
-    params: Promise<{ id: string }>
-  }
+  { params }: RouteContext
 ) {
   try {
-    const { id } = await params
+    const access = await getLeadAccess();
 
-    const form = await req.formData()
+    if ("response" in access) {
+      return access.response;
+    }
+
+    const { user, permissions, isOwner } = access;
+
+    if (!canEdit(permissions, "Leads", isOwner)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "You do not have permission to edit leads.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const { id } = await params;
+
+    const existingLead = await findLead(id, user.orgId);
+
+    if (!existingLead) {
+      return NextResponse.json(
+        { success: false, message: "Lead not found." },
+        { status: 404 }
+      );
+    }
+
+    const form = await req.formData();
+
+    const firstName = String(
+      form.get("firstName") || ""
+    ).trim();
+
+    if (!firstName) {
+      return NextResponse.json(
+        { success: false, message: "Lead name is required." },
+        { status: 400 }
+      );
+    }
+
+    const status = String(
+      form.get("status") || "new"
+    );
+
+    if (!isValidStatus(status)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid lead status." },
+        { status: 400 }
+      );
+    }
 
     await prisma.lead.update({
-      where: {
-        id,
-      },
-
+      where: { id },
       data: {
-        firstName: String(
-          form.get("firstName") || ""
-        ),
-
-        lastName: String(
-          form.get("lastName") || ""
-        ),
-
-        email:
-          String(
-            form.get("email") || ""
-          ) || null,
-
-        phone:
-          String(
-            form.get("phone") || ""
-          ) || null,
-
-        status: (
-          String(
-            form.get("status") || "new"
-          )
-        ) as LeadStatus,
+        firstName,
+        lastName: String(form.get("lastName") || "").trim(),
+        email: String(form.get("email") || "").trim() || null,
+        phone: String(form.get("phone") || "").trim() || null,
+        status,
       },
-    })
+    });
 
-    return NextResponse.redirect(
-      new URL(
-        "/leads",
-        req.url
-      )
-    )
+    return NextResponse.redirect(new URL("/leads", req.url));
   } catch (error) {
-    console.log(error)
+    console.error("POST LEAD UPDATE ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: "Lead update failed",
+        message: "Lead update failed.",
       },
-      {
-        status: 500,
-      }
-    )
+      { status: 500 }
+    );
   }
 }
+
+// UPDATE LEAD - JSON
 
 export async function PUT(
   req: NextRequest,
-  {
-    params,
-  }: {
-    params: Promise<{ id: string }>
-  }
+  { params }: RouteContext
 ) {
   try {
-    const { id } = await params
+    const access = await getLeadAccess();
 
-    const body = await req.json()
+    if ("response" in access) {
+      return access.response;
+    }
 
-    const lead =
-      await prisma.lead.update({
-        where: {
-          id,
+    const { user, permissions, isOwner } = access;
+
+    if (!canEdit(permissions, "Leads", isOwner)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "You do not have permission to edit leads.",
         },
+        { status: 403 }
+      );
+    }
 
-        data: {
-          firstName:
-            body.firstName ||
-            body.name ||
-            "Lead",
+    const { id } = await params;
 
-          lastName:
-            body.lastName || "",
+    const existingLead = await findLead(id, user.orgId);
 
-          email:
-            body.email || null,
+    if (!existingLead) {
+      return NextResponse.json(
+        { success: false, message: "Lead not found." },
+        { status: 404 }
+      );
+    }
 
-          phone:
-            body.phone || null,
+    const body = await req.json();
 
-          status: (
-            body.status || "new"
-          ) as LeadStatus,
+    const firstName = String(
+      body.firstName ?? body.name ?? existingLead.firstName
+    ).trim();
 
-          source:
-            body.source ||
-            "website",
+    if (!firstName) {
+      return NextResponse.json(
+        { success: false, message: "Lead name is required." },
+        { status: 400 }
+      );
+    }
 
-          notes:
-            body.notes || null,
-        },
-      })
+    const status = String(
+      body.status ?? existingLead.status
+    );
 
-    return NextResponse.json(
-      lead
-    )
-  } catch {
+    if (!isValidStatus(status)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid lead status." },
+        { status: 400 }
+      );
+    }
+
+    const noteContent =
+      typeof body.notes === "string"
+        ? body.notes.trim()
+        : "";
+
+    const lead = await prisma.lead.update({
+      where: { id },
+      data: {
+        firstName,
+        lastName:
+          body.lastName !== undefined
+            ? String(body.lastName).trim() || null
+            : existingLead.lastName,
+        email:
+          body.email !== undefined
+            ? String(body.email).trim() || null
+            : existingLead.email,
+        phone:
+          body.phone !== undefined
+            ? String(body.phone).trim() || null
+            : existingLead.phone,
+        status,
+        source:
+          body.source !== undefined
+            ? body.source || null
+            : existingLead.source,
+        ...(noteContent
+          ? {
+              notes: {
+                create: {
+                  content: noteContent,
+                  createdBy: user.id,
+                },
+              },
+            }
+          : {}),
+      },
+      include: {
+        notes: true,
+      },
+    });
+
+    return NextResponse.json(lead);
+  } catch (error) {
+    console.error("PUT LEAD UPDATE ERROR:", error);
+
     return NextResponse.json(
       {
         success: false,
-        message:
-          "Lead update failed",
+        message: "Lead update failed.",
       },
-      {
-        status: 500,
-      }
-    )
+      { status: 500 }
+    );
   }
 }
 
+// DELETE LEAD
+
 export async function DELETE(
   _req: NextRequest,
-  {
-    params,
-  }: {
-    params: Promise<{ id: string }>
-  }
+  { params }: RouteContext
 ) {
   try {
+    const access = await getLeadAccess();
 
-    const session = await auth()
+    if ("response" in access) {
+      return access.response;
+    }
 
-    if (!session?.user) {
+    const { user, permissions, isOwner } = access;
+
+    if (!canDelete(permissions, "Leads", isOwner)) {
       return NextResponse.json(
         {
           success: false,
-          message: "Unauthorized",
+          message: "You do not have permission to delete leads.",
         },
-        {
-          status: 401,
-        }
-      )
+        { status: 403 }
+      );
     }
 
-    const orgId = (session.user as any).orgId
+    const { id } = await params;
 
-    if (!orgId) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Organization not found",
-        },
-        {
-          status: 401,
-        }
-      )
-    }
-
-    const { id } = await params
-
-    const lead = await prisma.lead.findFirst({
-      where: {
-        id,
-        orgId,
-      },
-    })
+    const lead = await findLead(id, user.orgId);
 
     if (!lead) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Lead not found",
-        },
-        {
-          status: 404,
-        }
-      )
+        { success: false, message: "Lead not found." },
+        { status: 404 }
+      );
     }
 
     const customer = await prisma.customer.findFirst({
       where: {
         leadId: id,
-        orgId,
+        orgId: user.orgId,
       },
       select: {
         id: true,
       },
-    })
+    });
 
     if (customer) {
       return NextResponse.json(
@@ -208,52 +332,37 @@ export async function DELETE(
           success: false,
           message: "Converted customer cannot be deleted.",
         },
-        {
-          status: 400,
-        }
-      )
+        { status: 400 }
+      );
     }
 
     await prisma.$transaction(async (tx) => {
-
       await tx.leadActivity.deleteMany({
-        where: {
-          leadId: id,
-        },
-      })
+        where: { leadId: id },
+      });
 
       await tx.leadNote.deleteMany({
-        where: {
-          leadId: id,
-        },
-      })
+        where: { leadId: id },
+      });
 
       await tx.lead.delete({
-        where: {
-          id,
-        },
-      })
-
-    })
+        where: { id },
+      });
+    });
 
     return NextResponse.json({
       success: true,
       message: "Lead deleted successfully.",
-    })
-
+    });
   } catch (error) {
-
-    console.error(error)
+    console.error("DELETE LEAD ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: "Lead delete failed",
+        message: "Lead delete failed.",
       },
-      {
-        status: 500,
-      }
-    )
-
+      { status: 500 }
+    );
   }
 }

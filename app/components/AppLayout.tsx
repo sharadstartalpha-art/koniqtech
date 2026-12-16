@@ -39,6 +39,7 @@ import {
 import { getMenuForPlan } from "@/shared/lib/get-menu";
 import { SubscriptionPlan } from "@prisma/client";
 import {
+  canCreate,
   canView,
   type Permission,
 } from "@/shared/lib/permissions";
@@ -793,7 +794,7 @@ justify-between
 >
 
   <div className="flex gap-2">
-
+   {canCreate(permissions, "Leads", role === "owner") && (
     <Link
       href="/leads/new"
       className="
@@ -806,7 +807,9 @@ justify-between
     >
       + Lead
     </Link>
+     )}
 
+     {canCreate(permissions, "Customers", role === "owner") && (
     <Link
       href="/customers/create"
       className="
@@ -818,7 +821,9 @@ justify-between
     >
       + Customer
     </Link>
+     )}
 
+     {canCreate(permissions, "Jobs", role === "owner") && (
     <Link
       href="/jobs/create"
       className="
@@ -830,7 +835,7 @@ justify-between
     >
       + Job
     </Link>
-
+     )}
     
 
   </div>

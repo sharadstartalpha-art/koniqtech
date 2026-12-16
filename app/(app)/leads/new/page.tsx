@@ -1,63 +1,50 @@
-export default function NewLead(){
 
-return(
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
+import { redirect } from "next/navigation";
+import NewLeadForm from "./NewLeadForm";
 
-<div className="space-y-8">
+export default async function NewLead() {
+  const session = await auth();
 
-<h1 className="text-3xl font-bold">
+  if (
+    !session?.user?.id ||
+    !session.user.orgId ||
+    session.user.status !== "active"
+  ) {
+    redirect("/login");
+  }
 
-Create Lead
+  const user = await prisma.user.findFirst({
+    where: {
+      id: session.user.id,
+      orgId: session.user.orgId,
+      status: "active",
+    },
+    include: {
+      organizationRole: {
+        include: {
+          permissions: true,
+        },
+      },
+    },
+  });
 
-</h1>
+  if (!user) {
+    redirect("/login");
+  }
 
-<div className="bg-white p-8 rounded-3xl border">
+  const isOwner =
+    user.organizationRole?.name?.toLowerCase() === "owner";
 
-<div className="grid grid-cols-2 gap-6">
+  const leadsPermission =
+    user.organizationRole?.permissions.find(
+      (permission) => permission.module === "Leads"
+    );
 
-<input placeholder="Name" className="border p-4 rounded-xl"/>
+  if (!isOwner && !leadsPermission?.canView) {
+    redirect("/dashboard");
+  }
 
-<input placeholder="Email" className="border p-4 rounded-xl"/>
-
-<input placeholder="Phone" className="border p-4 rounded-xl"/>
-
-<select className="border p-4 rounded-xl">
-
-<option>Roofing</option>
-<option>HVAC</option>
-<option>Plumbing</option>
-
-</select>
-
-<textarea
-
-placeholder="Notes"
-
-className="border p-4 rounded-xl col-span-2 h-40"
-
-/>
-
-</div>
-
-<div className="mt-8 flex gap-4">
-
-<button className="bg-blue-600 text-white px-8 py-4 rounded-xl">
-
-Save Lead
-
-</button>
-
-<button className="border px-8 py-4 rounded-xl">
-
-AI Score
-
-</button>
-
-</div>
-
-</div>
-
-</div>
-
-)
-
+  return <NewLeadForm />;
 }

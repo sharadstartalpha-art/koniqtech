@@ -105,30 +105,36 @@ export default async function EditCrewPage({
   // Show active organization accounts and retain the
   // currently linked account even if it is inactive.
   const users = await prisma.user.findMany({
-    where: {
-      orgId: dbUser.orgId,
-      OR: [
-        {
-          status: "active",
-        },
-        ...(crew.userId ? [{ id: crew.userId }] : []),
-      ],
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      status: true,
-      organizationRole: {
-        select: {
-          name: true,
-        },
+  where: {
+    orgId: dbUser.orgId,
+    organizationRole: {
+      name: {
+        equals: "Technician",
+        mode: "insensitive",
       },
     },
-    orderBy: {
-      name: "asc",
+    OR: [
+      { status: "active" },
+      ...(crew.userId ? [{ id: crew.userId }] : []),
+    ],
+  },
+  select: {
+    id: true,
+    name: true,
+    email: true,
+    status: true,
+    organizationRole: {
+      select: {
+        name: true,
+      },
     },
-  });
+  },
+  orderBy: {
+    name: "asc",
+  },
+});
+
+
 
   async function updateCrew(formData: FormData) {
     "use server";
@@ -216,33 +222,37 @@ export default async function EditCrewPage({
 
     // Validate the selected login account.
     if (linkedUserId) {
-      const linkedUser = await prisma.user.findFirst({
-        where: {
-          id: linkedUserId,
-          orgId: actor.orgId,
-        },
-        select: {
-          id: true,
-          status: true,
-        },
-      });
+     const linkedUser = await prisma.user.findFirst({
+  where: {
+    id: linkedUserId,
+    orgId: actor.orgId,
+    organizationRole: {
+      name: {
+        equals: "Technician",
+        mode: "insensitive",
+      },
+    },
+  },
+  select: {
+    id: true,
+    status: true,
+  },
+});
 
-      if (!linkedUser) {
-        throw new Error(
-          "The selected account does not belong to your organization."
-        );
-      }
+if (!linkedUser) {
+  throw new Error(
+    "Only Technician Team Member accounts can be linked to Crew Members."
+  );
+}
 
-      // Permit retaining an existing inactive linked account,
-      // but do not allow linking a new inactive account.
-      if (
-        linkedUser.status !== "active" &&
-        linkedUserId !== existingCrew.userId
-      ) {
-        throw new Error(
-          "You can only link an active login account."
-        );
-      }
+if (
+  linkedUser.status !== "active" &&
+  linkedUserId !== existingCrew.userId
+) {
+  throw new Error(
+    "You can only link an active Technician account."
+  );
+}
 
       // A login account can only belong to one crew member.
       const alreadyLinked = await prisma.crewMember.findFirst({

@@ -117,10 +117,12 @@ export default async function CrewDetailsPage({
       assignment.job.status.toLowerCase() === "completed"
   ).length;
 
-  const loginEnabled = Boolean(crew.userId && crew.user);
+  const hasLinkedAccount = Boolean(crew.userId && crew.user);
 
-  const linkedEmail =
-    crew.user?.email ?? crew.email;
+const loginEnabled =
+  hasLinkedAccount && crew.user?.status === "active";
+
+const linkedEmail = crew.user?.email ?? null;
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 sm:space-y-8">
@@ -265,43 +267,47 @@ export default async function CrewDetailsPage({
             </div>
 
             {/* Login Access */}
-            <div className="border-t pt-5">
-              <p className="text-sm text-slate-500">
-                Login Access
-              </p>
+           <div className="border-t pt-5">
+  <p className="text-sm text-slate-500">
+    Team Member Account
+  </p>
 
-              <div className="mt-2">
-                <span
-                  className={`inline-flex rounded-full px-3 py-2 text-sm font-medium ${
-                    loginEnabled
-                      ? "bg-green-100 text-green-700"
-                      : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {loginEnabled
-                    ? "Login Enabled"
-                    : "No Login"}
-                </span>
-              </div>
+  {hasLinkedAccount && crew.user ? (
+    <div className="mt-3 space-y-2">
+      <p className="font-semibold">
+        {crew.user.name}
+      </p>
 
-              {loginEnabled && (
-                <div className="mt-2">
-                  <p className="break-all text-sm text-slate-600">
-                    {linkedEmail}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Linked Team Member account
-                  </p>
-                </div>
-              )}
+      <p className="break-all text-sm text-slate-600">
+        {linkedEmail}
+      </p>
 
-              {!loginEnabled && (
-                <p className="mt-2 text-xs text-slate-500">
-                  This crew member does not have a linked login account.
-                </p>
-              )}
-            </div>
+      <span
+        className={`inline-flex rounded-full px-3 py-2 text-sm font-medium ${
+          loginEnabled
+            ? "bg-green-100 text-green-700"
+            : "bg-red-100 text-red-700"
+        }`}
+      >
+        {loginEnabled ? "Login Active" : "Login Inactive"}
+      </span>
 
+      <p className="text-xs text-slate-500">
+        This account is linked to this Crew Member.
+      </p>
+    </div>
+  ) : (
+    <div className="mt-3">
+      <span className="inline-flex rounded-full bg-slate-100 px-3 py-2 text-sm font-medium text-slate-600">
+        No Login Account
+      </span>
+
+      <p className="mt-2 text-xs text-slate-500">
+        This Crew Member does not have a linked Team Member login.
+      </p>
+    </div>
+  )}
+</div>
             <div>
               <p className="text-sm text-slate-500">
                 Created

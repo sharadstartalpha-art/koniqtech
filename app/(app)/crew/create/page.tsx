@@ -74,9 +74,11 @@ export default async function CreateCrewPage({
 
   const errorMessages: Record<string, string> = {
     duplicate:
-      "A crew member with this email already exists. Please use another email.",
+      "A Crew Member with this email already exists and cannot be linked to the supplied account.",
     linked:
-      "This Technician Team Member is already linked to a Crew Member.",
+      "This Technician Team Member is already linked to another Crew Member.",
+    role:
+      "This email belongs to a Team Member who is not assigned the Technician role.",
     invalid:
       "Please check the information you entered and try again.",
   };
@@ -110,92 +112,191 @@ export default async function CreateCrewPage({
 
     if (
       !name ||
+      name.length > 100 ||
       !role ||
       !roles.includes(role) ||
       (activeValue !== "true" && activeValue !== "false") ||
-      (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      (email &&
+        (email.length > 254 ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
+      (phone && phone.length > 30)
     ) {
       redirect("/crew/create?error=invalid");
     }
 
     const active = activeValue === "true";
 
-    // Check for an existing Crew Member.
-    if (email) {
-      const existingCrew = await prisma.crewMember.findFirst({
-        where: {
-          orgId,
-          email: {
-            equals: email,
-            mode: "insensitive",
-          },
-        },
-        select: {
-          id: true,
-        },
-      });
+    let destination = "/crew";
 
-      if (existingCrew) {
-        redirect("/crew/create?error=duplicate");
-      }
-    }
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        let existingUser = null;
 
-    let linkedUserId: string | null = null;
+        let existingCrew = null;
 
-    // Link an existing Technician login when possible.
-    if (email) {
-      const existingUser = await prisma.user.findFirst({
-        where: {
-          orgId,
-          email: {
-            equals: email,
-            mode: "insensitive",
-          },
-        },
-        include: {
-          organizationRole: {
-            select: {
-              name: true,
+        if (email) {
+          existingUser = await tx.user.findFirst({
+            where: {
+              orgId,
+              email: {
+                equals: email,
+                mode: "insensitive",
+              },
             },
-          },
-        },
-      });
+            include: {
+              organizationRole: {
+                select: {
+                  name: true,
+                },
+              },
+            },
+          });
 
-      if (
-        existingUser?.organizationRole?.name
-          ?.trim()
-          .toLowerCase() === "technician"
-      ) {
-        const existingLink = await prisma.crewMember.findUnique({
-          where: {
-            userId: existingUser.id,
+          existingCrew = await tx.crewMember.findFirst({
+            where: {
+              orgId,
+              email: {
+                equals: email,
+                mode: "insensitive",
+              },
+            },
+          });
+        }
+
+        const isTechnician =
+          existingUser?.organizationRole?.name
+            ?.trim()
+            .toLowerCase() === "technician";
+
+        // An existing Crew record and Technician account
+        // should be linked instead of creating a duplicate.
+        if (existingCrew && isTechnician && existingUser) {
+          if (
+            existingCrew.userId &&
+            existingCrew.userId !== existingUser.id
+          ) {
+            return { error: "linked" as const };
+          }
+
+          const anotherCrewLink = await tx.crewMember.findUnique({
+            where: {
+              userId: existingUser.id,
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          if (
+            anotherCrewLink &&
+            anotherCrewLink.id !== existingCrew.id
+          ) {
+            return { error: "linked" as const };
+          }
+
+          const updatedCrew = await tx.crewMember.update({
+            where: {
+              id: existingCrew.id,
+            },
+            data: {
+              userId: existingUser.id,
+              name,
+              email,
+              phone,
+              role,
+              active,
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          return {
+            error: null,
+            crewId: updatedCrew.id,
+            linked: true,
+          };
+        }
+
+        // Existing Crew record without a matching Technician account.
+        if (existingCrew) {
+          return {
+            error: isTechnician ? "linked" as const : "duplicate" as const,
+          };
+        }
+
+        // Do not silently create an unrelated Crew record
+        // using an existing non-Technician login email.
+        if (existingUser && !isTechnician) {
+          return { error: "role" as const };
+        }
+
+        let linkedUserId: string | null = null;
+
+        if (existingUser && isTechnician) {
+          const existingLink = await tx.crewMember.findUnique({
+            where: {
+              userId: existingUser.id,
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          if (existingLink) {
+            return { error: "linked" as const };
+          }
+
+          linkedUserId = existingUser.id;
+        }
+
+        const newCrew = await tx.crewMember.create({
+          data: {
+            orgId,
+            name,
+            email,
+            phone,
+            role,
+            active,
+            userId: linkedUserId,
           },
           select: {
             id: true,
           },
         });
 
-        if (existingLink) {
-          redirect("/crew/create?error=linked");
-        }
+        return {
+          error: null,
+          crewId: newCrew.id,
+          linked: !!linkedUserId,
+        };
+      });
 
-        linkedUserId = existingUser.id;
+      if (result.error) {
+        redirect(`/crew/create?error=${result.error}`);
       }
+
+      destination = result.crewId
+        ? `/crew/${result.crewId}`
+        : "/crew";
+    } catch (error) {
+      // Preserve Next.js redirects.
+      if (
+        error &&
+        typeof error === "object" &&
+        "digest" in error &&
+        typeof error.digest === "string" &&
+        error.digest.startsWith("NEXT_REDIRECT")
+      ) {
+        throw error;
+      }
+
+      console.error("Create/link crew member error:", error);
+
+      redirect("/crew/create?error=invalid");
     }
 
-    await prisma.crewMember.create({
-      data: {
-        orgId,
-        name,
-        email,
-        phone,
-        role,
-        active,
-        userId: linkedUserId,
-      },
-    });
-
-    redirect("/crew");
+    redirect(destination);
   }
 
   return (
@@ -205,8 +306,9 @@ export default async function CreateCrewPage({
           <h1 className="text-3xl font-bold sm:text-5xl">
             Add Crew Member
           </h1>
+
           <p className="mt-2 text-slate-600">
-            Create a field crew member for your organization.
+            Create a field crew member or link an existing Technician account.
           </p>
         </div>
 
@@ -238,6 +340,7 @@ export default async function CreateCrewPage({
               <label className="mb-2 block text-sm font-medium">
                 Full Name *
               </label>
+
               <input
                 type="text"
                 name="name"
@@ -252,6 +355,7 @@ export default async function CreateCrewPage({
               <label className="mb-2 block text-sm font-medium">
                 Role *
               </label>
+
               <select
                 name="role"
                 required
@@ -261,6 +365,7 @@ export default async function CreateCrewPage({
                 <option value="" disabled>
                   Select Role
                 </option>
+
                 {roles.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -273,6 +378,7 @@ export default async function CreateCrewPage({
               <label className="mb-2 block text-sm font-medium">
                 Email
               </label>
+
               <input
                 type="email"
                 name="email"
@@ -280,9 +386,9 @@ export default async function CreateCrewPage({
                 placeholder="john@example.com"
                 className="w-full rounded-xl border px-4 py-3 focus:border-orange-500 focus:outline-none"
               />
+
               <p className="mt-1 text-xs text-slate-500">
-                An existing Technician Team Member can be linked using
-                their email address.
+                Existing Technician accounts can be linked automatically.
               </p>
             </div>
 
@@ -290,6 +396,7 @@ export default async function CreateCrewPage({
               <label className="mb-2 block text-sm font-medium">
                 Phone
               </label>
+
               <input
                 type="tel"
                 name="phone"
@@ -303,6 +410,7 @@ export default async function CreateCrewPage({
               <label className="mb-2 block text-sm font-medium">
                 Status
               </label>
+
               <select
                 name="active"
                 defaultValue="true"
@@ -328,7 +436,10 @@ export default async function CreateCrewPage({
               • Use Team Management to invite someone who needs login access.
             </li>
             <li>
-              • Existing Technician accounts can be linked to Crew Members.
+              • Existing Technician accounts can be linked to existing or new Crew records.
+            </li>
+            <li>
+              • Existing job assignments are preserved when linking records.
             </li>
             <li>
               • Inactive crew members remain in historical records.
@@ -348,7 +459,7 @@ export default async function CreateCrewPage({
             type="submit"
             className="rounded-xl bg-orange-500 px-6 py-3 font-medium text-white hover:bg-orange-600"
           >
-            Create Crew Member
+            Create / Link Crew Member
           </button>
         </div>
       </form>

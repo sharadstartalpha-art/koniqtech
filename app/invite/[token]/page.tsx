@@ -152,10 +152,11 @@ export default async function Page({ params }: PageProps) {
           },
           role: {
             select: {
-              id: true,
-              orgId: true,
-              active: true,
-            },
+    id: true,
+    name: true,
+    orgId: true,
+    active: true,
+  },
           },
         },
       })
@@ -253,6 +254,24 @@ export default async function Page({ params }: PageProps) {
         },
       })
 
+        // Automatically create a CrewMember for Technician users.
+const assignedRole =
+  currentInvitation.role.name.trim().toLowerCase()
+
+if (assignedRole === "technician") {
+  await tx.crewMember.create({
+    data: {
+      orgId: currentInvitation.orgId,
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      phone: null,
+      role: "Technician",
+      active: true,
+    },
+  })
+}
+      
       /*
        * Assign every location attached to the invitation.
        *

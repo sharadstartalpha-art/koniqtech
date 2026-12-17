@@ -1,6 +1,7 @@
 
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
@@ -23,17 +24,17 @@ export default async function JobsPage() {
   const sessionUser = session?.user as any;
 
   const userId = sessionUser?.id;
-  const orgId = sessionUser?.orgId;
+  const sessionOrgId = sessionUser?.orgId;
 
-  if (!userId || !orgId) {
+  if (!userId || !sessionOrgId) {
     redirect("/login");
   }
 
-  // Always verify the current user and role from the database.
+  // Verify the logged-in user and permissions from the database.
   const dbUser = await prisma.user.findFirst({
     where: {
       id: userId,
-      orgId,
+      orgId: sessionOrgId,
       status: "active",
     },
     include: {
@@ -45,12 +46,12 @@ export default async function JobsPage() {
     },
   });
 
-  if (!dbUser) {
+  if (!dbUser || !dbUser.orgId) {
     redirect("/login");
   }
 
-  const permissions =
-    dbUser.organizationRole?.permissions ?? [];
+  const orgId = dbUser.orgId;
+  const permissions = dbUser.organizationRole?.permissions ?? [];
 
   const roleName = (
     dbUser.organizationRole?.name ||
@@ -86,20 +87,26 @@ export default async function JobsPage() {
     redirect("/unauthorized");
   }
 
-  // Technicians only see jobs assigned through any supported
-  // assignment relationship.
-  const jobWhere: any = {
+  /*
+   * TECHNICIAN JOB ACCESS
+   *
+   * Priority:
+   * 1. If a DispatchJob has a technician assigned,
+   *    only that technician can access the job.
+   * 2. If there is no assigned Dispatch technician,
+   *    fall back to Job.technicianId or CrewAssignment.
+   *
+   * This prevents an old Job.technicianId assignment
+   * from overriding a newer Dispatch assignment.
+   */
+
+  const jobWhere: Prisma.JobWhereInput = {
     orgId,
   };
 
   if (isTechnician) {
     jobWhere.OR = [
-      // Legacy direct User assignment.
-      {
-        technicianId: userId,
-      },
-
-      // Dispatch assignment through CrewMember.userId.
+      // Assigned through Dispatch.
       {
         dispatchJobs: {
           some: {
@@ -110,24 +117,52 @@ export default async function JobsPage() {
         },
       },
 
-      // Crew assignment through CrewMember.userId.
+      // No Dispatch technician assigned:
+      // use the legacy Job or CrewAssignment relationship.
       {
-        crewAssignments: {
-          some: {
-            crew: {
-              userId,
+        AND: [
+          {
+            dispatchJobs: {
+              none: {
+                technician: {
+                  isNot: null,
+                },
+              },
             },
           },
-        },
+          {
+            OR: [
+              {
+                technicianId: userId,
+              },
+              {
+                crewAssignments: {
+                  some: {
+                    crew: {
+                      userId,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
       },
     ];
   }
 
   const jobs = await prisma.job.findMany({
     where: jobWhere,
+
     include: {
       customer: true,
-      technician: true,
+
+      technician: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
 
       quote: {
         select: {
@@ -142,8 +177,6 @@ export default async function JobsPage() {
         },
       },
 
-      // Include dispatch assignments to display the correct
-      // technician, including newer CrewMember-linked accounts.
       dispatchJobs: {
         include: {
           technician: {
@@ -234,7 +267,6 @@ export default async function JobsPage() {
           <p className="text-sm text-slate-500">
             {isTechnician ? "My Jobs" : "Total Jobs"}
           </p>
-
           <p className="mt-2 text-3xl font-bold">
             {stats.total}
           </p>
@@ -244,7 +276,6 @@ export default async function JobsPage() {
           <p className="text-sm text-slate-500">
             Scheduled
           </p>
-
           <p className="mt-2 text-3xl font-bold text-blue-600">
             {stats.scheduled}
           </p>
@@ -254,7 +285,6 @@ export default async function JobsPage() {
           <p className="text-sm text-slate-500">
             In Progress
           </p>
-
           <p className="mt-2 text-3xl font-bold text-yellow-600">
             {stats.inProgress}
           </p>
@@ -264,7 +294,6 @@ export default async function JobsPage() {
           <p className="text-sm text-slate-500">
             Completed
           </p>
-
           <p className="mt-2 text-3xl font-bold text-green-600">
             {stats.completed}
           </p>
@@ -275,54 +304,52 @@ export default async function JobsPage() {
       {/* JOBS TABLE */}
       <div className="overflow-x-auto rounded-3xl border bg-white">
 
-        <table className="w-full min-w-[900px]">
+        <table className="w-full min-w-[850px]">
 
           <thead className="bg-slate-50">
-
             <tr>
               <th className="p-4 text-left">
                 Job
               </th>
 
-              <th className="text-left">
+              <th className="p-4 text-left">
                 Customer
               </th>
 
               {!isTechnician && (
                 <>
-                  <th className="text-left">
+                  <th className="p-4 text-left">
                     Quote
                   </th>
 
-                  <th className="text-left">
+                  <th className="p-4 text-left">
                     Technician
                   </th>
                 </>
               )}
 
-              <th className="text-left">
+              <th className="p-4 text-left">
                 Scheduled
               </th>
 
               {!isTechnician && (
-                <th className="text-left">
+                <th className="p-4 text-left">
                   Invoice
                 </th>
               )}
 
-              <th className="text-left">
+              <th className="p-4 text-left">
                 Status
               </th>
 
-              <th className="text-left">
+              <th className="p-4 text-left">
                 Created
               </th>
 
-              <th className="pr-6 text-right">
+              <th className="p-4 text-right pr-6">
                 Actions
               </th>
             </tr>
-
           </thead>
 
           <tbody>
@@ -330,27 +357,39 @@ export default async function JobsPage() {
             {jobs.map((job) => {
               const invoice = job.invoices[0];
 
-              // Combine legacy, dispatch and crew assignments.
-              const assignedTechnicians = Array.from(
+              // Prefer Dispatch technician assignments.
+              const dispatchTechnicians = Array.from(
+                new Set(
+                  job.dispatchJobs
+                    .map((dispatch) => dispatch.technician?.name)
+                    .filter(
+                      (name): name is string => Boolean(name)
+                    )
+                )
+              );
+
+              // If Dispatch has an assigned technician,
+              // do not use old Job/Crew assignments.
+              const hasDispatchTechnician =
+                dispatchTechnicians.length > 0;
+
+              const fallbackTechnicians = Array.from(
                 new Set(
                   [
                     job.technician?.name,
-
-                    ...job.dispatchJobs.map(
-                      (dispatch) =>
-                        dispatch.technician?.name
-                    ),
-
                     ...job.crewAssignments.map(
-                      (assignment) =>
-                        assignment.crew?.name
+                      (assignment) => assignment.crew?.name
                     ),
                   ].filter(
-                    (name): name is string =>
-                      Boolean(name)
+                    (name): name is string => Boolean(name)
                   )
                 )
               );
+
+              const assignedTechnicians =
+                hasDispatchTechnician
+                  ? dispatchTechnicians
+                  : fallbackTechnicians;
 
               const technicianNames =
                 assignedTechnicians.length > 0
@@ -372,18 +411,18 @@ export default async function JobsPage() {
                     </Link>
                   </td>
 
-                  <td>
+                  <td className="p-4">
                     {job.customer.firstName}{" "}
                     {job.customer.lastName}
                   </td>
 
                   {!isTechnician && (
                     <>
-                      <td>
+                      <td className="p-4">
                         {job.quote?.quoteNumber ?? "-"}
                       </td>
 
-                      <td className="max-w-[180px]">
+                      <td className="max-w-[200px] p-4">
                         <span className="block truncate">
                           {technicianNames}
                         </span>
@@ -391,7 +430,7 @@ export default async function JobsPage() {
                     </>
                   )}
 
-                  <td>
+                  <td className="p-4">
                     {job.scheduledDate
                       ? new Date(
                           job.scheduledDate
@@ -400,7 +439,7 @@ export default async function JobsPage() {
                   </td>
 
                   {!isTechnician && (
-                    <td>
+                    <td className="p-4">
                       {invoice ? (
                         <span className="rounded-full bg-green-100 px-3 py-1 text-xs text-green-700">
                           {invoice.status}
@@ -413,7 +452,7 @@ export default async function JobsPage() {
                     </td>
                   )}
 
-                  <td>
+                  <td className="p-4">
                     <span
                       className={`rounded-full px-3 py-1 text-xs font-medium ${
                         statusColors[job.status] ??
@@ -424,14 +463,14 @@ export default async function JobsPage() {
                     </span>
                   </td>
 
-                  <td>
+                  <td className="p-4">
                     {new Date(
                       job.createdAt
                     ).toLocaleDateString()}
                   </td>
 
-                  <td>
-                    <div className="flex justify-end gap-2 pr-4">
+                  <td className="p-4">
+                    <div className="flex justify-end gap-2 pr-2">
 
                       <Link
                         href={`/jobs/${job.id}`}
@@ -459,9 +498,7 @@ export default async function JobsPage() {
             {jobs.length === 0 && (
               <tr>
                 <td
-                  colSpan={
-                    isTechnician ? 6 : 9
-                  }
+                  colSpan={isTechnician ? 6 : 9}
                   className="p-16 text-center"
                 >
                   <h3 className="text-xl font-semibold">
@@ -489,7 +526,6 @@ export default async function JobsPage() {
             )}
 
           </tbody>
-
         </table>
       </div>
 

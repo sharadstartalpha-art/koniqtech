@@ -241,21 +241,20 @@ export default async function CrewPage({
       </form>
 
       {/* Crew Table */}
-      <div className="overflow-x-auto rounded-3xl border bg-white">
-        <table className="min-w-[1100px] w-full">
+      <div className="w-full overflow-hidden rounded-3xl border bg-white">
+        <table className="w-full table-fixed text-sm">
           <thead className="border-b bg-slate-50">
-            <tr>
-              <th className="px-6 py-4 text-left">Name</th>
-              <th className="px-6 py-4 text-left">Role</th>
-              <th className="px-6 py-4 text-left">Contact</th>
-              <th className="px-6 py-4 text-center">Login Access</th>
-              <th className="px-6 py-4 text-center">Jobs</th>
-              <th className="px-6 py-4 text-center">Status</th>
-              <th className="px-6 py-4 text-left">Created</th>
-              <th className="px-6 py-4 text-right">Actions</th>
-            </tr>
-          </thead>
-
+  <tr>
+    <th className="w-[20%] px-3 py-4 text-left sm:px-6">Name</th>
+    <th className="w-[12%] px-2 py-4 text-left">Role</th>
+    <th className="hidden w-[13%] px-3 py-4 text-left md:table-cell">Contact</th>
+    <th className="w-[17%] px-2 py-4 text-center">Login Access</th>
+    <th className="hidden w-[7%] px-2 py-4 text-center sm:table-cell">Jobs</th>
+    <th className="w-[10%] px-2 py-4 text-center">Status</th>
+    <th className="hidden w-[11%] px-2 py-4 text-left lg:table-cell">Created</th>
+    <th className="w-[13%] px-2 py-4 text-right">Actions</th>
+  </tr>
+</thead>
           <tbody>
             {crew.length === 0 && (
               <tr>
@@ -307,32 +306,29 @@ export default async function CrewPage({
                   </td>
 
                   {/* Login Access */}
-                  <td className="px-6 py-4 text-center">
-                    {hasLogin ? (
-                      <div className="space-y-1">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${
-                            loginActive
-                              ? "bg-green-100 text-green-700"
-                              : "bg-red-100 text-red-700"
-                          }`}
-                        >
-                          {loginActive
-                            ? "Login Enabled"
-                            : "Login Inactive"}
-                        </span>
+                  <td className="break-words px-2 py-4 text-center">
+  {member.user ? (
+    <div className="space-y-1">
+      <span
+        className={`inline-block max-w-full rounded-full px-2 py-1 text-[10px] font-medium sm:text-xs ${
+          loginActive
+            ? "bg-green-100 text-green-700"
+            : "bg-red-100 text-red-700"
+        }`}
+      >
+        {loginActive ? "Login Enabled" : "Inactive"}
+      </span>
 
-                        <p className="text-xs text-slate-500">
-                          {member.user?.email}
-                        </p>
-                      </div>
-                    ) : (
-                      <span className="inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
-                        No Login
-                      </span>
-                    )}
-                  </td>
-
+      <p className="hidden break-all text-xs text-slate-500 lg:block">
+        {member.user.email}
+      </p>
+    </div>
+  ) : (
+    <span className="inline-block rounded-full bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-600 sm:text-xs">
+      No Login
+    </span>
+  )}
+</td>
                   {/* Jobs */}
                   <td className="px-6 py-4 text-center">
                     <span className="inline-flex min-w-[40px] justify-center rounded-full bg-slate-100 px-3 py-1 text-sm font-medium">
@@ -359,34 +355,36 @@ export default async function CrewPage({
                   </td>
 
                   {/* Actions */}
-                  <td className="px-6 py-4">
-                    <div className="flex items-center justify-end gap-4">
-                      <Link
-                        href={`/crew/${member.id}`}
-                        className="font-medium text-blue-600 hover:underline"
-                      >
-                        View
-                      </Link>
+                 
+<td className="px-2 py-4">
+  <div className="flex flex-col items-end gap-1 sm:flex-row sm:justify-end sm:gap-3">
+    <Link
+      href={`/crew/${member.id}`}
+      className="text-xs font-medium text-blue-600 hover:underline sm:text-sm"
+    >
+      View
+    </Link>
 
-                      {canEdit(permissions, "Crew", isOwner) && (
-                        <Link
-                          href={`/crew/${member.id}/edit`}
-                          className="font-medium text-orange-600 hover:underline"
-                        >
-                          Edit
-                        </Link>
-                      )}
+    {canEdit(permissions, "Crew", isOwner) && (
+      <Link
+        href={`/crew/${member.id}/edit`}
+        className="text-xs font-medium text-orange-600 hover:underline sm:text-sm"
+      >
+        Edit
+      </Link>
+    )}
 
-                      {canDelete(permissions, "Crew", isOwner) && (
-                        <Link
-                          href={`/crew/${member.id}/delete`}
-                          className="font-medium text-red-600 hover:underline"
-                        >
-                          Delete
-                        </Link>
-                      )}
-                    </div>
-                  </td>
+    {canDelete(permissions, "Crew", isOwner) && (
+      <Link
+        href={`/crew/${member.id}/delete`}
+        className="text-xs font-medium text-red-600 hover:underline sm:text-sm"
+      >
+        Delete
+      </Link>
+    )}
+  </div>
+</td>
+
                 </tr>
               );
             })}

@@ -45,6 +45,34 @@ function hasJobEditPermission(permissions: any[]) {
   );
 }
 
+/**
+ * A job may be assigned to a technician through the legacy Job.technicianId,
+ * the newer DispatchJob -> CrewMember.userId relation, or CrewAssignment.
+ * Keep all three paths supported while older jobs are migrated.
+ */
+function isAssignedToTechnician(
+  job: {
+    technicianId: string | null;
+    dispatchJobs: Array<{
+      technician: { userId: string | null } | null;
+    }>;
+    crewAssignments: Array<{
+      crew: { userId: string | null };
+    }>;
+  },
+  userId: string
+) {
+  return (
+    job.technicianId === userId ||
+    job.dispatchJobs.some(
+      (dispatch) => dispatch.technician?.userId === userId
+    ) ||
+    job.crewAssignments.some(
+      (assignment) => assignment.crew.userId === userId
+    )
+  );
+}
+
 export default async function EditJobPage({ params }: PageProps) {
   const session = await auth();
 
@@ -103,6 +131,29 @@ export default async function EditJobPage({ params }: PageProps) {
       customer: true,
       technician: true,
       quote: true,
+      dispatchJobs: {
+        where: {
+          dispatchBoard: {
+            is: { orgId },
+          },
+        },
+        select: {
+          technician: {
+            select: {
+              userId: true,
+            },
+          },
+        },
+      },
+      crewAssignments: {
+        select: {
+          crew: {
+            select: {
+              userId: true,
+            },
+          },
+        },
+      },
     },
   });
 
@@ -110,8 +161,8 @@ export default async function EditJobPage({ params }: PageProps) {
     notFound();
   }
 
-  // A technician can only access a job assigned to their own user account.
-  if (isTechnician && job.technicianId !== userId) {
+  // A technician can access a job assigned through any supported assignment path.
+  if (isTechnician && !isAssignedToTechnician(job, userId)) {
     notFound();
   }
 
@@ -200,6 +251,29 @@ export default async function EditJobPage({ params }: PageProps) {
       select: {
         id: true,
         technicianId: true,
+        dispatchJobs: {
+          where: {
+            dispatchBoard: {
+              is: { orgId: currentOrgId },
+            },
+          },
+          select: {
+            technician: {
+              select: {
+                userId: true,
+              },
+            },
+          },
+        },
+        crewAssignments: {
+          select: {
+            crew: {
+              select: {
+                userId: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -207,9 +281,10 @@ export default async function EditJobPage({ params }: PageProps) {
       notFound();
     }
 
-    // TECHNICIAN: only update their own assigned job.
+    // TECHNICIAN: only update a job assigned through one of the supported
+    // assignment paths. Dispatch assignment is linked through CrewMember.userId.
     if (actionIsTechnician) {
-      if (existingJob.technicianId !== currentUserId) {
+      if (!isAssignedToTechnician(existingJob, currentUserId)) {
         notFound();
       }
 
@@ -243,10 +318,12 @@ export default async function EditJobPage({ params }: PageProps) {
       // This update intentionally does not accept title, customerId,
       // technicianId, quoteId or scheduledDate from the browser.
       const result = await prisma.job.updateMany({
+        // The assignment was revalidated immediately above. Do not constrain
+        // this update to Job.technicianId because dispatch-based assignments
+        // are stored on DispatchJob -> CrewMember instead.
         where: {
           id,
           orgId: currentOrgId,
-          technicianId: currentUserId,
         },
         data: {
           status,

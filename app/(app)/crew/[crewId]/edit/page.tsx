@@ -2,13 +2,8 @@
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
 import Link from "next/link";
-import {
-  notFound,
-  redirect,
-} from "next/navigation";
-import {
-  canEdit,
-} from "@/shared/lib/permissions";
+import { notFound, redirect } from "next/navigation";
+import { canEdit } from "@/shared/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -37,31 +32,16 @@ const roles = [
   "Other",
 ];
 
-export default async function EditCrewPage({
-  params,
-}: PageProps) {
-  const { crewId } = await params;
-
+async function getAuthorizedUser() {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.email) {
     redirect("/login");
   }
 
-  const sessionUser = session.user as any;
-  const userId = sessionUser.id;
-  const orgId = sessionUser.orgId;
-
-  if (!userId || !orgId) {
-    redirect("/login");
-  }
-
-  // Verify current user and Crew edit permission.
-  const dbUser = await prisma.user.findFirst({
+  const user = await prisma.user.findUnique({
     where: {
-      id: userId,
-      orgId,
-      status: "active",
+      email: session.user.email,
     },
     include: {
       organizationRole: {
@@ -72,19 +52,33 @@ export default async function EditCrewPage({
     },
   });
 
-  if (!dbUser) {
+  if (!user || user.status !== "active") {
     redirect("/login");
   }
 
+  if (!user.orgId) {
+    redirect("/welcome");
+  }
+
   const permissions =
-    dbUser.organizationRole?.permissions ?? [];
+    user.organizationRole?.permissions ?? [];
 
   const isOwner =
-    dbUser.organizationRole?.name === "Owner";
+    user.organizationRole?.name === "Owner";
 
   if (!canEdit(permissions, "Crew", isOwner)) {
     redirect("/unauthorized");
   }
+
+  return user;
+}
+
+export default async function EditCrewPage({
+  params,
+}: PageProps) {
+  const { crewId } = await params;
+
+  const dbUser = await getAuthorizedUser();
 
   const crew = await prisma.crewMember.findFirst({
     where: {
@@ -97,6 +91,7 @@ export default async function EditCrewPage({
           id: true,
           name: true,
           email: true,
+          phone: true,
           status: true,
         },
       },
@@ -107,8 +102,8 @@ export default async function EditCrewPage({
     notFound();
   }
 
-  // Load active organization users and retain the currently
-  // linked user even if that account is inactive.
+  // Show active organization accounts and retain the
+  // currently linked account even if it is inactive.
   const users = await prisma.user.findMany({
     where: {
       orgId: dbUser.orgId,
@@ -116,9 +111,7 @@ export default async function EditCrewPage({
         {
           status: "active",
         },
-        ...(crew.userId
-          ? [{ id: crew.userId }]
-          : []),
+        ...(crew.userId ? [{ id: crew.userId }] : []),
       ],
     },
     select: {
@@ -140,160 +133,130 @@ export default async function EditCrewPage({
   async function updateCrew(formData: FormData) {
     "use server";
 
-    const currentSession = await auth();
+    const actor = await getAuthorizedUser();
 
-    if (!currentSession?.user) {
-      redirect("/login");
-    }
+    const name =
+      formData.get("name")?.toString().trim() ?? "";
 
-    const currentUser = currentSession.user as any;
-    const currentUserId = currentUser.id;
-    const currentOrgId = currentUser.orgId;
+    const emailInput =
+      formData.get("email")?.toString().trim() ?? "";
 
-    if (!currentUserId || !currentOrgId) {
-      redirect("/login");
-    }
+    const email = emailInput
+      ? emailInput.toLowerCase()
+      : null;
 
-    // Recheck authorization inside the server action.
-    const actor = await prisma.user.findFirst({
-      where: {
-        id: currentUserId,
-        orgId: currentOrgId,
-        status: "active",
-      },
-      include: {
-        organizationRole: {
-          include: {
-            permissions: true,
-          },
-        },
-      },
-    });
+    const phoneInput =
+      formData.get("phone")?.toString().trim() ?? "";
 
-    if (!actor) {
-      redirect("/login");
-    }
+    const phone = phoneInput || null;
 
-    const actorPermissions =
-      actor.organizationRole?.permissions ?? [];
+    const role =
+      formData.get("role")?.toString().trim() ?? "";
 
-    const actorIsOwner =
-      actor.organizationRole?.name === "Owner";
+    const activeValue =
+      formData.get("active")?.toString() ?? "";
+
+    const linkedUserId =
+      formData.get("userId")?.toString().trim() || null;
 
     if (
-      !canEdit(
-        actorPermissions,
-        "Crew",
-        actorIsOwner
-      )
+      !name ||
+      name.length > 100 ||
+      !roles.includes(role) ||
+      (activeValue !== "true" && activeValue !== "false") ||
+      (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) ||
+      (email && email.length > 254) ||
+      (phone && phone.length > 30)
     ) {
-      redirect("/unauthorized");
+      throw new Error("Please check the information entered.");
     }
 
-    const existingCrew =
-      await prisma.crewMember.findFirst({
-        where: {
-          id: crewId,
-          orgId: actor.orgId,
-        },
-      });
+    const active = activeValue === "true";
+
+    // Confirm the crew member belongs to this organization.
+    const existingCrew = await prisma.crewMember.findFirst({
+      where: {
+        id: crewId,
+        orgId: actor.orgId,
+      },
+      select: {
+        id: true,
+        userId: true,
+      },
+    });
 
     if (!existingCrew) {
       notFound();
     }
 
-    const name =
-      formData.get("name")?.toString().trim() ?? "";
-
-    const email =
-      formData.get("email")?.toString().trim() || null;
-
-    const phone =
-      formData.get("phone")?.toString().trim() || null;
-
-    const role =
-      formData.get("role")?.toString().trim() ?? "";
-
-    const active =
-      formData.get("active") === "true";
-
-    const linkedUserId =
-      formData.get("userId")?.toString().trim() || null;
-
-    if (!name) {
-      throw new Error("Name is required.");
-    }
-
-    if (!roles.includes(role)) {
-      throw new Error("Please select a valid crew role.");
-    }
-
+    // Prevent duplicate crew emails.
     if (email) {
-      const existingEmail =
-        await prisma.crewMember.findFirst({
-          where: {
-            orgId: actor.orgId,
-            email: {
-              equals: email,
-              mode: "insensitive",
-            },
-            NOT: {
-              id: crewId,
-            },
+      const duplicateCrew = await prisma.crewMember.findFirst({
+        where: {
+          orgId: actor.orgId,
+          email: {
+            equals: email,
+            mode: "insensitive",
           },
-          select: {
-            id: true,
+          NOT: {
+            id: crewId,
           },
-        });
+        },
+        select: {
+          id: true,
+        },
+      });
 
-      if (existingEmail) {
+      if (duplicateCrew) {
         throw new Error(
           "Another crew member already uses this email."
         );
       }
     }
 
-    // Validate selected login account belongs to this organization.
+    // Validate the selected login account.
     if (linkedUserId) {
-      const linkedUser =
-        await prisma.user.findFirst({
-          where: {
-            id: linkedUserId,
-            orgId: actor.orgId,
-          },
-          select: {
-            id: true,
-            status: true,
-          },
-        });
+      const linkedUser = await prisma.user.findFirst({
+        where: {
+          id: linkedUserId,
+          orgId: actor.orgId,
+        },
+        select: {
+          id: true,
+          status: true,
+        },
+      });
 
       if (!linkedUser) {
         throw new Error(
-          "The selected login account does not belong to your organization."
+          "The selected account does not belong to your organization."
         );
       }
 
-      if (linkedUser.status !== "active") {
+      // Permit retaining an existing inactive linked account,
+      // but do not allow linking a new inactive account.
+      if (
+        linkedUser.status !== "active" &&
+        linkedUserId !== existingCrew.userId
+      ) {
         throw new Error(
           "You can only link an active login account."
         );
       }
 
-      // A User can be connected to only one CrewMember.
-      const alreadyLinked =
-        await prisma.crewMember.findFirst({
-          where: {
-            orgId: actor.orgId,
-            userId: linkedUserId,
-            NOT: {
-              id: crewId,
-            },
+      // A login account can only belong to one crew member.
+      const alreadyLinked = await prisma.crewMember.findFirst({
+        where: {
+          orgId: actor.orgId,
+          userId: linkedUserId,
+          NOT: {
+            id: crewId,
           },
-          select: {
-            id: true,
-            name: true,
-          },
-        });
+        },
+        select: {
+          name: true,
+        },
+      });
 
       if (alreadyLinked) {
         throw new Error(
@@ -302,51 +265,82 @@ export default async function EditCrewPage({
       }
     }
 
-    await prisma.crewMember.update({
-      where: {
-        id: crewId,
-      },
-      data: {
-        name,
-        email,
-        phone,
-        role,
-        active,
-        userId: linkedUserId,
-      },
+    // Save the crew record and synchronize the linked
+    // login's name and phone in one transaction.
+    await prisma.$transaction(async (tx) => {
+      const updatedCrew = await tx.crewMember.updateMany({
+        where: {
+          id: crewId,
+          orgId: actor.orgId,
+        },
+        data: {
+          name,
+          email,
+          phone,
+          role,
+          active,
+          userId: linkedUserId,
+        },
+      });
+
+      if (updatedCrew.count !== 1) {
+        throw new Error(
+          "Crew member could not be updated."
+        );
+      }
+
+      // Sync profile details only when a login is linked.
+      // Never change login email, password or account status here.
+      if (linkedUserId) {
+        const updatedUser = await tx.user.updateMany({
+          where: {
+            id: linkedUserId,
+            orgId: actor.orgId,
+          },
+          data: {
+            name,
+            phone,
+          },
+        });
+
+        if (updatedUser.count !== 1) {
+          throw new Error(
+            "Linked Team Member could not be updated."
+          );
+        }
+      }
     });
 
     redirect(`/crew/${crewId}`);
   }
 
   return (
-    <div className="space-y-8">
+    <div className="mx-auto w-full max-w-5xl space-y-8">
 
+      {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-4xl font-bold">
+          <h1 className="text-3xl font-bold sm:text-4xl">
             Edit Crew Member
           </h1>
 
           <p className="mt-2 text-slate-600">
-            Update crew information and connect a login account.
+            Update crew information and login account connection.
           </p>
         </div>
 
         <Link
           href={`/crew/${crew.id}`}
-          className="rounded-xl border border-slate-300 px-5 py-3 font-medium hover:bg-slate-50"
+          className="rounded-xl border border-slate-300 px-5 py-3 text-center font-medium hover:bg-slate-50"
         >
           Back
         </Link>
       </div>
 
-      <form
-        action={updateCrew}
-        className="space-y-8"
-      >
+      <form action={updateCrew} className="space-y-8">
 
-        <div className="rounded-3xl border bg-white p-8">
+        {/* Crew Information */}
+        <div className="rounded-3xl border bg-white p-6 sm:p-8">
           <h2 className="mb-6 text-xl font-semibold">
             Crew Information
           </h2>
@@ -355,13 +349,14 @@ export default async function EditCrewPage({
 
             <div>
               <label className="mb-2 block text-sm font-medium">
-                Full Name
+                Full Name *
               </label>
 
               <input
                 type="text"
                 name="name"
                 required
+                maxLength={100}
                 defaultValue={crew.name}
                 className="w-full rounded-xl border px-4 py-3 focus:border-orange-500 focus:outline-none"
               />
@@ -369,7 +364,7 @@ export default async function EditCrewPage({
 
             <div>
               <label className="mb-2 block text-sm font-medium">
-                Role
+                Crew Role *
               </label>
 
               <select
@@ -394,9 +389,14 @@ export default async function EditCrewPage({
               <input
                 type="email"
                 name="email"
+                maxLength={254}
                 defaultValue={crew.email ?? ""}
                 className="w-full rounded-xl border px-4 py-3 focus:border-orange-500 focus:outline-none"
               />
+
+              <p className="mt-1 text-xs text-slate-500">
+                Crew contact email. This does not change the login email.
+              </p>
             </div>
 
             <div>
@@ -407,6 +407,7 @@ export default async function EditCrewPage({
               <input
                 type="tel"
                 name="phone"
+                maxLength={30}
                 defaultValue={crew.phone ?? ""}
                 className="w-full rounded-xl border px-4 py-3 focus:border-orange-500 focus:outline-none"
               />
@@ -414,7 +415,7 @@ export default async function EditCrewPage({
 
             <div>
               <label className="mb-2 block text-sm font-medium">
-                Status
+                Crew Status
               </label>
 
               <select
@@ -430,15 +431,16 @@ export default async function EditCrewPage({
           </div>
         </div>
 
-        {/* LOGIN ACCOUNT LINK */}
-        <div className="rounded-3xl border bg-white p-8">
+        {/* Login Account */}
+        <div className="rounded-3xl border bg-white p-6 sm:p-8">
+
           <h2 className="mb-2 text-xl font-semibold">
             Linked Login Account
           </h2>
 
           <p className="mb-6 text-sm text-slate-500">
-            Connect this crew member to an existing employee login.
-            This connection is used to identify the technician in Dispatch.
+            Connect this crew member to an existing Team Member login.
+            This connection identifies the technician in Dispatch.
           </p>
 
           <label className="mb-2 block text-sm font-medium">
@@ -455,48 +457,66 @@ export default async function EditCrewPage({
             </option>
 
             {users.map((user) => (
-              <option
-                key={user.id}
-                value={user.id}
-              >
+              <option key={user.id} value={user.id}>
                 {user.name} ({user.email}) —{" "}
                 {user.organizationRole?.name ?? "No role"}
-                {user.status !== "active"
-                  ? " — Inactive"
-                  : ""}
+                {user.status !== "active" ? " — Inactive" : ""}
               </option>
             ))}
           </select>
 
           {crew.user && (
-            <p className="mt-3 text-sm text-green-700">
-              Currently linked to: {crew.user.name} ({crew.user.email})
-            </p>
+            <div className="mt-4 rounded-xl bg-green-50 p-4">
+              <p className="text-sm font-medium text-green-800">
+                Login account currently linked
+              </p>
+
+              <p className="mt-1 break-all text-sm text-green-700">
+                {crew.user.name} ({crew.user.email})
+              </p>
+
+              <p className="mt-1 text-xs text-green-700">
+                Account status: {crew.user.status}
+              </p>
+            </div>
           )}
 
           <div className="mt-5 rounded-xl bg-blue-50 p-4 text-sm text-blue-800">
-            Linking an account does not change its login credentials,
-            role, or email. It only connects the login to this crew record.
+            <p className="font-semibold">
+              Important
+            </p>
+
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li>Linking does not change login credentials.</li>
+              <li>Login email and password remain unchanged.</li>
+              <li>Name and phone changes sync to the linked Team Member.</li>
+              <li>Unlinking does not delete the Team Member account.</li>
+              <li>Crew status and login status are managed separately.</li>
+            </ul>
           </div>
+
         </div>
 
-        <div className="rounded-3xl border bg-white p-8">
-          <h2 className="mb-6 text-xl font-semibold">
+        {/* Information */}
+        <div className="rounded-3xl border bg-white p-6 sm:p-8">
+
+          <h2 className="mb-5 text-xl font-semibold">
             Information
           </h2>
 
-          <div className="rounded-2xl bg-slate-50 p-6">
-            <ul className="space-y-3 text-sm text-slate-600">
-              <li>• Name and role are required.</li>
-              <li>• Crew email must be unique within your organization.</li>
-              <li>• A login account can be linked to only one crew member.</li>
-              <li>• Inactive crew members remain in the system.</li>
-              <li>• Existing job and dispatch assignments are preserved.</li>
-            </ul>
-          </div>
+          <ul className="space-y-3 text-sm text-slate-600">
+            <li>• Name and role are required.</li>
+            <li>• Crew email must be unique within your organization.</li>
+            <li>• One login account can be linked to only one crew member.</li>
+            <li>• Inactive crew members remain in historical records.</li>
+            <li>• Existing job and dispatch assignments are preserved.</li>
+          </ul>
+
         </div>
 
+        {/* Actions */}
         <div className="flex flex-col-reverse justify-end gap-4 sm:flex-row">
+
           <Link
             href={`/crew/${crew.id}`}
             className="rounded-xl border border-slate-300 px-6 py-3 text-center font-medium hover:bg-slate-50"
@@ -510,6 +530,7 @@ export default async function EditCrewPage({
           >
             Save Changes
           </button>
+
         </div>
 
       </form>

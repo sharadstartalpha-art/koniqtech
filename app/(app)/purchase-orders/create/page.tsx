@@ -7,40 +7,28 @@ import PurchaseOrderItems from "./PurchaseOrderItems";
 
 export const dynamic = "force-dynamic";
 
-const statuses = ["draft", "ordered", "received", "cancelled"] as const;
+const statuses = ["draft", "ordered", "cancelled"] as const;
 
 export default async function CreatePurchaseOrderPage() {
   const session = await auth();
 
-  if (!session?.user) {
-    redirect("/login");
-  }
+  if (!session?.user) redirect("/login");
 
   const orgId = (session.user as any).orgId as string | undefined;
 
-  if (!orgId) {
-    redirect("/welcome");
-  }
+  if (!orgId) redirect("/welcome");
 
-  const [vendors, jobs, inventoryItems] = await Promise.all([
+  const [vendors, jobs, inventoryItems, warehouses] = await Promise.all([
     prisma.vendor.findMany({
       where: { orgId },
       orderBy: { companyName: "asc" },
-      select: {
-        id: true,
-        companyName: true,
-      },
+      select: { id: true, companyName: true },
     }),
-
     prisma.job.findMany({
       where: { orgId },
       orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        title: true,
-      },
+      select: { id: true, title: true },
     }),
-
     prisma.inventoryItem.findMany({
       where: { orgId },
       orderBy: { name: "asc" },
@@ -51,6 +39,11 @@ export default async function CreatePurchaseOrderPage() {
         unitPrice: true,
       },
     }),
+    prisma.warehouse.findMany({
+      where: { orgId, active: true },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, code: true },
+    }),
   ]);
 
   async function createPurchaseOrder(formData: FormData) {
@@ -58,19 +51,16 @@ export default async function CreatePurchaseOrderPage() {
 
     const currentSession = await auth();
 
-    if (!currentSession?.user) {
-      redirect("/login");
-    }
+    if (!currentSession?.user) redirect("/login");
 
     const currentOrgId = (currentSession.user as any).orgId as
       | string
       | undefined;
 
-    if (!currentOrgId) {
-      redirect("/welcome");
-    }
+    if (!currentOrgId) redirect("/welcome");
 
     const vendorId = String(formData.get("vendorId") ?? "").trim();
+    const warehouseId = String(formData.get("warehouseId") ?? "").trim();
     const jobId = String(formData.get("jobId") ?? "").trim();
     const status = String(formData.get("status") ?? "draft");
     const orderedAt = String(formData.get("orderedAt") ?? "").trim();
@@ -97,9 +87,8 @@ export default async function CreatePurchaseOrderPage() {
       .getAll("itemUnitPrice")
       .map((value) => Number(value));
 
-    if (!vendorId) {
-      throw new Error("Please select a vendor.");
-    }
+    if (!vendorId) throw new Error("Please select a vendor.");
+    if (!warehouseId) throw new Error("Please select a warehouse.");
 
     if (!statuses.includes(status as (typeof statuses)[number])) {
       throw new Error("Invalid purchase order status.");
@@ -161,25 +150,25 @@ export default async function CreatePurchaseOrderPage() {
       .map((item) => item.inventoryItemId)
       .filter((id): id is string => Boolean(id));
 
-    const [vendor, job, validInventoryItems] = await Promise.all([
+    const [vendor, job, warehouse, validInventoryItems] = await Promise.all([
       prisma.vendor.findFirst({
-        where: {
-          id: vendorId,
-          orgId: currentOrgId,
-        },
+        where: { id: vendorId, orgId: currentOrgId },
         select: { id: true },
       }),
-
       jobId
         ? prisma.job.findFirst({
-            where: {
-              id: jobId,
-              orgId: currentOrgId,
-            },
+            where: { id: jobId, orgId: currentOrgId },
             select: { id: true },
           })
         : Promise.resolve(null),
-
+      prisma.warehouse.findFirst({
+        where: {
+          id: warehouseId,
+          orgId: currentOrgId,
+          active: true,
+        },
+        select: { id: true },
+      }),
       inventoryIds.length > 0
         ? prisma.inventoryItem.findMany({
             where: {
@@ -191,23 +180,15 @@ export default async function CreatePurchaseOrderPage() {
         : Promise.resolve([]),
     ]);
 
-    if (!vendor) {
-      throw new Error("Selected vendor was not found.");
-    }
-
-    if (jobId && !job) {
-      throw new Error("Selected job was not found.");
-    }
+    if (!vendor) throw new Error("Selected vendor was not found.");
+    if (jobId && !job) throw new Error("Selected job was not found.");
+    if (!warehouse) throw new Error("Selected warehouse was not found or is inactive.");
 
     if (validInventoryItems.length !== new Set(inventoryIds).size) {
       throw new Error("One or more selected inventory items are invalid.");
     }
 
-    const subtotal = items.reduce(
-      (sum, item) => sum + item.total,
-      0
-    );
-
+    const subtotal = items.reduce((sum, item) => sum + item.total, 0);
     const total = subtotal + tax + shipping - discount;
 
     if (
@@ -226,6 +207,7 @@ export default async function CreatePurchaseOrderPage() {
       data: {
         orgId: currentOrgId,
         vendorId,
+        warehouseId,
         jobId: jobId || null,
         orderNumber,
         status,
@@ -237,7 +219,6 @@ export default async function CreatePurchaseOrderPage() {
         orderedAt: orderedAt ? new Date(orderedAt) : null,
         expectedDate: expectedDate ? new Date(expectedDate) : null,
         notes: notes || null,
-
         items: {
           create: items.map((item) => ({
             description: item.description,
@@ -248,9 +229,7 @@ export default async function CreatePurchaseOrderPage() {
           })),
         },
       },
-      select: {
-        id: true,
-      },
+      select: { id: true },
     });
 
     redirect(`/purchase-orders/${purchaseOrder.id}`);
@@ -278,21 +257,27 @@ export default async function CreatePurchaseOrderPage() {
         </h1>
 
         <p className="mt-2 text-sm text-slate-600 sm:text-base">
-          Create a purchase order with multiple products.
+          Create a purchase order with multiple products and a destination warehouse.
         </p>
       </div>
 
       {vendors.length === 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          No vendors found. Please create a vendor before creating a
-          purchase order.
-
+          No vendors found. Please create a vendor before creating a purchase order.
           <div className="mt-2">
-            <Link
-              href="/vendors/create"
-              className="font-semibold underline"
-            >
+            <Link href="/vendors/create" className="font-semibold underline">
               Create Vendor
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {warehouses.length === 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          No active warehouses found. Please create or activate a warehouse before creating a purchase order.
+          <div className="mt-2">
+            <Link href="/warehouses" className="font-semibold underline">
+              Manage Warehouses
             </Link>
           </div>
         </div>
@@ -320,9 +305,7 @@ export default async function CreatePurchaseOrderPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Status
-              </label>
+              <label className="mb-2 block text-sm font-medium">Status</label>
               <select
                 name="status"
                 defaultValue="draft"
@@ -330,15 +313,12 @@ export default async function CreatePurchaseOrderPage() {
               >
                 <option value="draft">Draft</option>
                 <option value="ordered">Ordered</option>
-                <option value="received">Received</option>
                 <option value="cancelled">Cancelled</option>
               </select>
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Vendor *
-              </label>
+              <label className="mb-2 block text-sm font-medium">Vendor *</label>
               <select
                 name="vendorId"
                 required
@@ -357,8 +337,26 @@ export default async function CreatePurchaseOrderPage() {
 
             <div>
               <label className="mb-2 block text-sm font-medium">
-                Job
+                Destination Warehouse *
               </label>
+              <select
+                name="warehouseId"
+                required
+                defaultValue=""
+                disabled={warehouses.length === 0}
+                className="w-full rounded-xl border px-4 py-3"
+              >
+                <option value="">Select Warehouse</option>
+                {warehouses.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name} ({warehouse.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium">Job</label>
               <select
                 name="jobId"
                 defaultValue=""
@@ -397,9 +395,7 @@ export default async function CreatePurchaseOrderPage() {
           </div>
         </section>
 
-        <PurchaseOrderItems
-          inventoryItems={clientInventoryItems}
-        />
+        <PurchaseOrderItems inventoryItems={clientInventoryItems} />
 
         <section className="rounded-2xl border bg-white p-4 sm:rounded-3xl sm:p-8">
           <h2 className="text-xl font-semibold sm:text-2xl">
@@ -412,9 +408,7 @@ export default async function CreatePurchaseOrderPage() {
 
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Tax
-              </label>
+              <label className="mb-2 block text-sm font-medium">Tax</label>
               <input
                 type="number"
                 name="tax"
@@ -426,9 +420,7 @@ export default async function CreatePurchaseOrderPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Discount
-              </label>
+              <label className="mb-2 block text-sm font-medium">Discount</label>
               <input
                 type="number"
                 name="discount"
@@ -440,9 +432,7 @@ export default async function CreatePurchaseOrderPage() {
             </div>
 
             <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-medium">
-                Shipping
-              </label>
+              <label className="mb-2 block text-sm font-medium">Shipping</label>
               <input
                 type="number"
                 name="shipping"
@@ -456,10 +446,7 @@ export default async function CreatePurchaseOrderPage() {
         </section>
 
         <section className="rounded-2xl border bg-white p-4 sm:rounded-3xl sm:p-8">
-          <h2 className="text-xl font-semibold sm:text-2xl">
-            Notes
-          </h2>
-
+          <h2 className="text-xl font-semibold sm:text-2xl">Notes</h2>
           <textarea
             name="notes"
             rows={5}
@@ -479,7 +466,7 @@ export default async function CreatePurchaseOrderPage() {
 
           <button
             type="submit"
-            disabled={vendors.length === 0}
+            disabled={vendors.length === 0 || warehouses.length === 0}
             className="rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Create Purchase Order

@@ -130,19 +130,10 @@ export default async function CreateVendorPage() {
       );
     }
 
-    const count =
-      await prisma.vendor.count({
-
-        where: {
-          orgId,
-        },
-
-      });
-
-    const vendorCode =
-      `VEN-${String(
-        count + 1
-      ).padStart(5, "0")}`;
+    const vendorCode = `VEN-${crypto.randomUUID()
+  .replace(/-/g, "")
+  .slice(0, 10)
+  .toUpperCase()}`;
 
           await prisma.vendor.create({
 

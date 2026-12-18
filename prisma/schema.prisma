@@ -1339,7 +1339,7 @@ model InventoryItem {
   orgId        String
   name         String
   sku          String?
-  qty          Int      @default(0)
+  qty          Float    @default(0)
   description  String?
   unit         String?
   unitPrice    Decimal?
@@ -5126,7 +5126,8 @@ model PurchaseOrder {
 
   jobId String?
 
-  orderNumber String @unique
+  warehouseId String?
+  orderNumber String  @unique
 
   status String @default("draft")
 
@@ -5150,8 +5151,8 @@ model PurchaseOrder {
 
   createdAt DateTime @default(now())
 
-  updatedAt DateTime @updatedAt
-
+  updatedAt    DateTime     @updatedAt
+  warehouse    Warehouse?   @relation(fields: [warehouseId], references: [id])
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   vendor Vendor @relation(fields: [vendorId], references: [id])
@@ -5217,6 +5218,7 @@ model Warehouse {
   adjustments          InventoryAdjustment[]
   counts               InventoryCount[]
   WarehouseTransaction WarehouseTransaction[]
+  purchaseOrders       PurchaseOrder[]
 
   @@index([orgId])
 }

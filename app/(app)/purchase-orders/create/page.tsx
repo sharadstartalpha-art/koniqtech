@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import PurchaseOrderItems from "./PurchaseOrderItems";
 
 export const dynamic = "force-dynamic";
 
@@ -76,22 +77,28 @@ export default async function CreatePurchaseOrderPage() {
     const expectedDate = String(formData.get("expectedDate") ?? "").trim();
     const notes = String(formData.get("notes") ?? "").trim();
 
-    const description = String(
-      formData.get("description") ?? ""
-    ).trim();
-
-    const inventoryItemId = String(
-      formData.get("inventoryItemId") ?? ""
-    ).trim();
-
-    const quantity = Number(formData.get("quantity") ?? 1);
-    const unitPrice = Number(formData.get("unitPrice") ?? 0);
     const tax = Number(formData.get("tax") ?? 0);
     const discount = Number(formData.get("discount") ?? 0);
     const shipping = Number(formData.get("shipping") ?? 0);
 
-    if (!vendorId || !description) {
-      throw new Error("Vendor and item description are required.");
+    const descriptions = formData
+      .getAll("itemDescription")
+      .map((value) => String(value).trim());
+
+    const inventoryItemIds = formData
+      .getAll("itemInventoryItemId")
+      .map((value) => String(value).trim());
+
+    const quantities = formData
+      .getAll("itemQuantity")
+      .map((value) => Number(value));
+
+    const unitPrices = formData
+      .getAll("itemUnitPrice")
+      .map((value) => Number(value));
+
+    if (!vendorId) {
+      throw new Error("Please select a vendor.");
     }
 
     if (!statuses.includes(status as (typeof statuses)[number])) {
@@ -99,18 +106,14 @@ export default async function CreatePurchaseOrderPage() {
     }
 
     if (
-      !Number.isFinite(quantity) ||
-      !Number.isFinite(unitPrice) ||
       !Number.isFinite(tax) ||
       !Number.isFinite(discount) ||
       !Number.isFinite(shipping) ||
-      quantity <= 0 ||
-      unitPrice < 0 ||
       tax < 0 ||
       discount < 0 ||
       shipping < 0
     ) {
-      throw new Error("Please enter valid quantity and financial amounts.");
+      throw new Error("Please enter valid tax, discount and shipping amounts.");
     }
 
     if (
@@ -120,57 +123,101 @@ export default async function CreatePurchaseOrderPage() {
       throw new Error("Please enter valid dates.");
     }
 
-    // Verify that the vendor belongs to this organization.
-    const vendor = await prisma.vendor.findFirst({
-      where: {
-        id: vendorId,
-        orgId: currentOrgId,
-      },
-      select: { id: true },
+    const itemCount = descriptions.length;
+
+    if (
+      itemCount === 0 ||
+      inventoryItemIds.length !== itemCount ||
+      quantities.length !== itemCount ||
+      unitPrices.length !== itemCount
+    ) {
+      throw new Error("Please add at least one valid purchase order item.");
+    }
+
+    const items = descriptions.map((description, index) => {
+      const quantity = quantities[index];
+      const unitPrice = unitPrices[index];
+
+      if (
+        !description ||
+        !Number.isFinite(quantity) ||
+        !Number.isFinite(unitPrice) ||
+        quantity <= 0 ||
+        unitPrice < 0
+      ) {
+        throw new Error(`Please check the details for item ${index + 1}.`);
+      }
+
+      return {
+        description,
+        quantity,
+        unitPrice,
+        total: quantity * unitPrice,
+        inventoryItemId: inventoryItemIds[index] || null,
+      };
     });
+
+    const inventoryIds = items
+      .map((item) => item.inventoryItemId)
+      .filter((id): id is string => Boolean(id));
+
+    const [vendor, job, validInventoryItems] = await Promise.all([
+      prisma.vendor.findFirst({
+        where: {
+          id: vendorId,
+          orgId: currentOrgId,
+        },
+        select: { id: true },
+      }),
+
+      jobId
+        ? prisma.job.findFirst({
+            where: {
+              id: jobId,
+              orgId: currentOrgId,
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+
+      inventoryIds.length > 0
+        ? prisma.inventoryItem.findMany({
+            where: {
+              id: { in: inventoryIds },
+              orgId: currentOrgId,
+            },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+    ]);
 
     if (!vendor) {
       throw new Error("Selected vendor was not found.");
     }
 
-    // Verify that the selected job belongs to this organization.
-    if (jobId) {
-      const job = await prisma.job.findFirst({
-        where: {
-          id: jobId,
-          orgId: currentOrgId,
-        },
-        select: { id: true },
-      });
-
-      if (!job) {
-        throw new Error("Selected job was not found.");
-      }
+    if (jobId && !job) {
+      throw new Error("Selected job was not found.");
     }
 
-    // Verify that the inventory item belongs to this organization.
-    if (inventoryItemId) {
-      const inventoryItem = await prisma.inventoryItem.findFirst({
-        where: {
-          id: inventoryItemId,
-          orgId: currentOrgId,
-        },
-        select: { id: true },
-      });
-
-      if (!inventoryItem) {
-        throw new Error("Selected inventory item was not found.");
-      }
+    if (validInventoryItems.length !== new Set(inventoryIds).size) {
+      throw new Error("One or more selected inventory items are invalid.");
     }
 
-    const subtotal = quantity * unitPrice;
+    const subtotal = items.reduce(
+      (sum, item) => sum + item.total,
+      0
+    );
+
     const total = subtotal + tax + shipping - discount;
 
-    if (!Number.isFinite(total) || total < 0) {
+    if (
+      !Number.isFinite(subtotal) ||
+      !Number.isFinite(total) ||
+      total < 0
+    ) {
       throw new Error("The purchase order total is invalid.");
     }
 
-    // Globally unique order number, independent of organization counts.
     const orderNumber = `PO-${crypto.randomUUID()
       .replace(/-/g, "")
       .toUpperCase()}`;
@@ -192,25 +239,32 @@ export default async function CreatePurchaseOrderPage() {
         notes: notes || null,
 
         items: {
-          create: [
-            {
-              description,
-              quantity,
-              unitPrice,
-              tax,
-              total,
-              inventoryItemId: inventoryItemId || null,
-            },
-          ],
+          create: items.map((item) => ({
+            description: item.description,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            total: item.total,
+            inventoryItemId: item.inventoryItemId,
+          })),
         },
+      },
+      select: {
+        id: true,
       },
     });
 
     redirect(`/purchase-orders/${purchaseOrder.id}`);
   }
 
+  const clientInventoryItems = inventoryItems.map((item) => ({
+    id: item.id,
+    name: item.name,
+    sku: item.sku,
+    unitPrice: Number(item.unitPrice),
+  }));
+
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 sm:space-y-8">
+    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-6 px-3 py-5 sm:px-5 sm:py-8">
       <div>
         <Link
           href="/purchase-orders"
@@ -219,20 +273,25 @@ export default async function CreatePurchaseOrderPage() {
           ← Back to Purchase Orders
         </Link>
 
-        <h1 className="mt-3 text-3xl font-bold sm:text-4xl">
+        <h1 className="mt-3 text-2xl font-bold sm:text-4xl">
           Create Purchase Order
         </h1>
 
         <p className="mt-2 text-sm text-slate-600 sm:text-base">
-          Create a new purchase order for a vendor.
+          Create a purchase order with multiple products.
         </p>
       </div>
 
       {vendors.length === 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          No vendors found. Please create a vendor before creating a purchase order.
+          No vendors found. Please create a vendor before creating a
+          purchase order.
+
           <div className="mt-2">
-            <Link href="/vendors/create" className="font-semibold underline">
+            <Link
+              href="/vendors/create"
+              className="font-semibold underline"
+            >
               Create Vendor
             </Link>
           </div>
@@ -240,12 +299,12 @@ export default async function CreatePurchaseOrderPage() {
       )}
 
       <form action={createPurchaseOrder} className="space-y-6 sm:space-y-8">
-        <section className="rounded-2xl border bg-white p-5 sm:rounded-3xl sm:p-8">
+        <section className="rounded-2xl border bg-white p-4 sm:rounded-3xl sm:p-8">
           <h2 className="text-xl font-semibold sm:text-2xl">
             Purchase Order Information
           </h2>
 
-          <div className="mt-6 grid gap-5 md:grid-cols-2">
+          <div className="mt-6 grid min-w-0 gap-5 md:grid-cols-2">
             <div>
               <label className="mb-2 block text-sm font-medium">
                 Order Number
@@ -338,84 +397,30 @@ export default async function CreatePurchaseOrderPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border bg-white p-5 sm:rounded-3xl sm:p-8">
+        <PurchaseOrderItems
+          inventoryItems={clientInventoryItems}
+        />
+
+        <section className="rounded-2xl border bg-white p-4 sm:rounded-3xl sm:p-8">
           <h2 className="text-xl font-semibold sm:text-2xl">
-            First Purchase Order Item
+            Additional Charges
           </h2>
 
+          <p className="mt-1 text-sm text-slate-500">
+            These amounts apply to the entire purchase order.
+          </p>
+
           <div className="mt-6 grid gap-5 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-medium">
-                Inventory Item
-              </label>
-              <select
-                name="inventoryItemId"
-                defaultValue=""
-                className="w-full rounded-xl border px-4 py-3"
-              >
-                <option value="">Custom Item</option>
-                {inventoryItems.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                    {item.sku ? ` (${item.sku})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-medium">
-                Description *
-              </label>
-              <input
-                name="description"
-                required
-                maxLength={500}
-                placeholder="Enter item description"
-                className="w-full rounded-xl border px-4 py-3"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Quantity *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                defaultValue={1}
-                name="quantity"
-                required
-                className="w-full rounded-xl border px-4 py-3"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Unit Price *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                defaultValue={0}
-                name="unitPrice"
-                required
-                className="w-full rounded-xl border px-4 py-3"
-              />
-            </div>
-
             <div>
               <label className="mb-2 block text-sm font-medium">
                 Tax
               </label>
               <input
                 type="number"
-                step="0.01"
-                min="0"
-                defaultValue={0}
                 name="tax"
+                min="0"
+                step="0.01"
+                defaultValue="0"
                 className="w-full rounded-xl border px-4 py-3"
               />
             </div>
@@ -426,10 +431,10 @@ export default async function CreatePurchaseOrderPage() {
               </label>
               <input
                 type="number"
-                step="0.01"
-                min="0"
-                defaultValue={0}
                 name="discount"
+                min="0"
+                step="0.01"
+                defaultValue="0"
                 className="w-full rounded-xl border px-4 py-3"
               />
             </div>
@@ -440,20 +445,21 @@ export default async function CreatePurchaseOrderPage() {
               </label>
               <input
                 type="number"
-                step="0.01"
-                min="0"
-                defaultValue={0}
                 name="shipping"
+                min="0"
+                step="0.01"
+                defaultValue="0"
                 className="w-full rounded-xl border px-4 py-3"
               />
             </div>
           </div>
         </section>
 
-        <section className="rounded-2xl border bg-white p-5 sm:rounded-3xl sm:p-8">
+        <section className="rounded-2xl border bg-white p-4 sm:rounded-3xl sm:p-8">
           <h2 className="text-xl font-semibold sm:text-2xl">
             Notes
           </h2>
+
           <textarea
             name="notes"
             rows={5}
@@ -461,21 +467,6 @@ export default async function CreatePurchaseOrderPage() {
             placeholder="Internal notes, shipping instructions, vendor notes..."
             className="mt-5 w-full rounded-xl border px-4 py-3"
           />
-        </section>
-
-        <section className="rounded-2xl border border-blue-100 bg-blue-50 p-5 sm:rounded-3xl sm:p-8">
-          <h2 className="text-lg font-semibold text-blue-900">
-            Purchase Order Information
-          </h2>
-
-          <div className="mt-4 space-y-3 text-sm leading-6 text-blue-800">
-            <p>A new purchase order is created with Draft status by default.</p>
-            <p>The first line item is automatically added to the purchase order.</p>
-            <p>Additional items can be added after creation.</p>
-            <p>
-              Total = Quantity × Unit Price + Tax + Shipping − Discount.
-            </p>
-          </div>
         </section>
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">

@@ -393,463 +393,431 @@ export default async function TeamPage({
    * ------------------------------------------------------------
    */
 
-  return (
-    <div className="space-y-8">
+  
+return (
+  <div className="w-full min-w-0 space-y-6 sm:space-y-8">
 
-      {/* Header */}
+    {/* Header */}
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          Team Members
+        </h1>
+        <p className="mt-1 text-sm sm:text-base text-slate-500">
+          Manage organization users, permissions, and location access.
+        </p>
+      </div>
 
-      <div className="flex items-center justify-between gap-4">
+      {canCreateTeam && (
+        <Link
+          href="/settings/team/new"
+          className="inline-flex w-full sm:w-auto justify-center items-center
+          gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold
+          text-white shadow-sm hover:bg-orange-700 transition"
+        >
+          + Add Team Member
+        </Link>
+      )}
+    </div>
 
+    {/* Success Messages */}
+    {params.created && (
+      <div className="rounded-xl border border-green-200 bg-green-50
+        px-4 py-3 text-sm font-medium text-green-700">
+        Team member created successfully.
+      </div>
+    )}
+
+    {params.updated && (
+      <div className="rounded-xl border border-green-200 bg-green-50
+        px-4 py-3 text-sm font-medium text-green-700">
+        Team member updated successfully.
+      </div>
+    )}
+
+    {/* KPI Cards */}
+    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5">
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm">
+        <p className="text-xs sm:text-sm text-slate-500">Total Users</p>
+        <h2 className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900">
+          {totalUsers}
+        </h2>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm">
+        <p className="text-xs sm:text-sm text-slate-500">Active Users</p>
+        <h2 className="mt-2 text-2xl sm:text-3xl font-bold text-green-600">
+          {activeUsers}
+        </h2>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm">
+        <p className="text-xs sm:text-sm text-slate-500">Admins</p>
+        <h2 className="mt-2 text-2xl sm:text-3xl font-bold text-blue-600">
+          {admins}
+        </h2>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm">
+        <p className="text-xs sm:text-sm text-slate-500">Sales Reps</p>
+        <h2 className="mt-2 text-2xl sm:text-3xl font-bold text-orange-600">
+          {salesReps}
+        </h2>
+      </div>
+
+    </div>
+
+    {/* Team Directory */}
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+
+      <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:p-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-4xl font-bold">
-            Team Members
-          </h1>
-
-          <p className="text-slate-500 mt-1">
-            Manage organization users,
-            permissions, and location access
-          </p>
-        </div>
-
-        {canCreateTeam && (
-          <Link
-            href="/settings/team/new"
-            className="
-              inline-flex
-              items-center
-              px-5
-              py-3
-              bg-orange-600
-              text-white
-              rounded-2xl
-              font-medium
-              hover:bg-orange-700
-              transition
-            "
-          >
-            + Add Team Member
-          </Link>
-        )}
-
-      </div>
-
-      {/* Success Messages */}
-
-      {params.created && (
-        <div
-          className="
-            p-4
-            rounded-xl
-            bg-green-100
-            text-green-700
-            border
-            border-green-200
-          "
-        >
-          Team member created successfully.
-        </div>
-      )}
-
-      {params.updated && (
-        <div
-          className="
-            p-4
-            rounded-xl
-            bg-green-100
-            text-green-700
-            border
-            border-green-200
-          "
-        >
-          Team member updated successfully.
-        </div>
-      )}
-
-      {/* KPI Cards */}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
-
-        <div className="bg-white rounded-3xl border p-6">
-          <p className="text-slate-500 text-sm">
-            Total Users
-          </p>
-
-          <h2 className="text-4xl font-bold mt-2">
-            {totalUsers}
-          </h2>
-        </div>
-
-        <div className="bg-white rounded-3xl border p-6">
-          <p className="text-slate-500 text-sm">
-            Active Users
-          </p>
-
-          <h2 className="text-4xl font-bold mt-2 text-green-600">
-            {activeUsers}
-          </h2>
-        </div>
-
-        <div className="bg-white rounded-3xl border p-6">
-          <p className="text-slate-500 text-sm">
-            Admins
-          </p>
-
-          <h2 className="text-4xl font-bold mt-2 text-blue-600">
-            {admins}
-          </h2>
-        </div>
-
-        <div className="bg-white rounded-3xl border p-6">
-          <p className="text-slate-500 text-sm">
-            Sales Reps
-          </p>
-
-          <h2 className="text-4xl font-bold mt-2 text-orange-600">
-            {salesReps}
-          </h2>
-        </div>
-
-      </div>
-
-      {/* Team Table */}
-
-      <div className="bg-white rounded-3xl border overflow-hidden">
-
-        <div className="p-6 border-b">
-          <h2 className="font-semibold text-lg">
+          <h2 className="text-lg font-bold text-slate-900">
             Team Directory
           </h2>
-
-          <p className="text-sm text-slate-500 mt-1">
-            Manage team members and their
-            location access.
+          <p className="mt-1 text-sm text-slate-500">
+            Manage team members and their location access.
           </p>
         </div>
 
-        <div className="overflow-x-auto">
+        <span className="text-sm text-slate-500">
+          {totalUsers} members
+        </span>
+      </div>
 
-          <table className="w-full min-w-[1100px]">
+      {users.length === 0 ? (
 
-            <thead>
+        <div className="px-5 py-14 text-center">
+          <div className="text-4xl mb-3">👥</div>
+          <h3 className="font-semibold text-slate-800">
+            No team members yet
+          </h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Add your first team member to get started.
+          </p>
 
-              <tr className="bg-slate-50">
+          {canCreateTeam && (
+            <Link
+              href="/settings/team/new"
+              className="mt-5 inline-flex rounded-xl bg-orange-600
+              px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700"
+            >
+              + Add Team Member
+            </Link>
+          )}
+        </div>
 
-                <th className="p-4 text-left">
-                  Name
-                </th>
+      ) : (
 
-                <th className="p-4 text-left">
-                  Email
-                </th>
+        <>
 
-                <th className="p-4 text-left">
-                  Role
-                </th>
+          {/* MOBILE / TABLET MEMBER CARDS */}
+          <div className="grid grid-cols-1 gap-3 p-3 sm:p-4 lg:hidden">
 
-                <th className="p-4 text-left">
-                  Locations
-                </th>
+            {users.map((user) => {
+              const userIsOwner =
+                user.organizationRole?.name?.toLowerCase() === "owner"
 
-                <th className="p-4 text-left">
-                  Status
-                </th>
+              return (
+                <div
+                  key={user.id}
+                  className="rounded-xl border border-slate-200 p-4
+                  transition hover:border-orange-200 hover:bg-slate-50/50"
+                >
 
-                <th className="p-4 text-left">
-                  Joined
-                </th>
+                  {/* Name and Status */}
+                  <div className="flex items-start justify-between gap-3">
 
-                <th className="p-4 text-left">
-                  Actions
-                </th>
-
-              </tr>
-
-            </thead>
-
-            <tbody>
-
-              {users.map((user) => {
-
-                const userIsOwner =
-                  user.organizationRole?.name?.toLowerCase() ===
-                  "owner"
-
-                return (
-                  <tr
-                    key={user.id}
-                    className="border-t hover:bg-slate-50/70"
-                  >
-
-                    {/* Name */}
-
-                    <td className="p-4">
-
-                      <div className="font-medium">
-                        {user.name}
-                      </div>
+                    <div className="min-w-0">
+                      <h3 className="break-words font-semibold text-slate-900">
+                        {user.name || "Unnamed User"}
+                      </h3>
 
                       {user.id === currentUser.id && (
-                        <span className="text-xs text-orange-600">
+                        <span className="mt-1 inline-block text-xs font-medium text-orange-600">
                           You
                         </span>
                       )}
 
-                    </td>
+                      <p className="mt-1 break-all text-sm text-slate-500">
+                        {user.email}
+                      </p>
+                    </div>
 
-                    {/* Email */}
+                    <span className={`shrink-0 rounded-full px-2.5 py-1
+                      text-xs font-semibold capitalize ${
+                        user.status === "active"
+                          ? "bg-green-100 text-green-700"
+                          : "bg-red-100 text-red-700"
+                      }`}>
+                      {user.status}
+                    </span>
 
-                    <td className="p-4 text-slate-600">
-                      {user.email}
-                    </td>
+                  </div>
 
-                    {/* Role */}
+                  <div className="my-4 border-t border-slate-100" />
 
-                    <td className="p-4">
+                  {/* Role */}
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <span className="text-sm text-slate-500">Role</span>
+                    <span className="rounded-full bg-blue-50 px-3 py-1
+                      text-xs font-semibold capitalize text-blue-700">
+                      {user.organizationRole?.name ?? "No Role"}
+                    </span>
+                  </div>
 
-                      <span
-                        className="
-                          inline-flex
-                          px-3
-                          py-1
-                          rounded-full
-                          bg-blue-100
-                          text-blue-700
-                          text-sm
-                          capitalize
-                        "
-                      >
-                        {user.organizationRole?.name ??
-                          "No Role"}
+                  {/* Locations */}
+                  <div className="mb-3">
+                    <p className="mb-2 text-sm text-slate-500">Locations</p>
+
+                    {user.userLocations.length === 0 ? (
+                      <span className="text-xs text-slate-400">
+                        No location assigned
                       </span>
-
-                    </td>
-
-                    {/* Locations */}
-
-                    <td className="p-4">
-
-                      {user.userLocations.length === 0 ? (
-
-                        <span className="text-sm text-slate-400">
-                          No location assigned
-                        </span>
-
-                      ) : (
-
-                        <div className="flex flex-wrap gap-2 max-w-[280px]">
-
-                          {user.userLocations.map(
-                            (userLocation) => (
-                              <span
-                                key={userLocation.id}
-                                className="
-                                  inline-flex
-                                  items-center
-                                  rounded-full
-                                  bg-orange-50
-                                  border
-                                  border-orange-200
-                                  px-3
-                                  py-1
-                                  text-xs
-                                  font-medium
-                                  text-orange-700
-                                "
-                              >
-                                {userLocation.location.name}
-                              </span>
-                            )
-                          )}
-
-                        </div>
-
-                      )}
-
-                    </td>
-
-                    {/* Status */}
-
-                    <td className="p-4">
-
-                      <span
-                        className={`
-                          inline-flex
-                          px-3
-                          py-1
-                          rounded-full
-                          text-sm
-                          capitalize
-                          ${
-                            user.status === "active"
-                              ? "bg-green-100 text-green-700"
-                              : "bg-red-100 text-red-700"
-                          }
-                        `}
-                      >
-                        {user.status}
-                      </span>
-
-                    </td>
-
-                    {/* Joined */}
-
-                    <td className="p-4 text-slate-500">
-
-                      {new Date(
-                        user.createdAt
-                      ).toLocaleDateString()}
-
-                    </td>
-
-                    {/* Actions */}
-
-                    <td className="p-4">
-
-                      <div className="flex gap-2 flex-wrap">
-
-                        {/* Edit */}
-
-                        {canEditTeam && (
-                          <Link
-                            href={`/settings/team/${user.id}/edit`}
-                            className="
-                              px-3
-                              py-1
-                              text-sm
-                              rounded-lg
-                              bg-blue-100
-                              text-blue-700
-                              hover:bg-blue-200
-                            "
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {user.userLocations.map((ul) => (
+                          <span
+                            key={ul.id}
+                            className="max-w-full break-words rounded-lg
+                            border border-orange-200 bg-orange-50 px-2.5 py-1
+                            text-xs font-medium text-orange-700"
                           >
-                            Edit
-                          </Link>
-                        )}
-
-                        {/* Activate / Deactivate */}
-
-                        {canEditTeam &&
-                          !userIsOwner &&
-                          user.id !== currentUser.id && (
-                            <form
-                              action={toggleUserStatus}
-                            >
-
-                              <input
-                                type="hidden"
-                                name="id"
-                                value={user.id}
-                              />
-
-                              <input
-                                type="hidden"
-                                name="status"
-                                value={
-                                  user.status ===
-                                  "active"
-                                    ? "inactive"
-                                    : "active"
-                                }
-                              />
-
-                              <button
-                                type="submit"
-                                className={`
-                                  px-3
-                                  py-1
-                                  text-sm
-                                  rounded-lg
-                                  ${
-                                    user.status ===
-                                    "active"
-                                      ? "bg-yellow-100 text-yellow-700 hover:bg-yellow-200"
-                                      : "bg-green-100 text-green-700 hover:bg-green-200"
-                                  }
-                                `}
-                              >
-                                {user.status ===
-                                "active"
-                                  ? "Deactivate"
-                                  : "Activate"}
-                              </button>
-
-                            </form>
-                          )}
-
-                        {/* Delete */}
-
-                        {canDeleteTeam &&
-                          !userIsOwner &&
-                          user.id !== currentUser.id && (
-                            <DeleteUserButton
-                              id={user.id}
-                              action={deleteUser}
-                            />
-                          )}
-
+                            {ul.location.name}
+                          </span>
+                        ))}
                       </div>
+                    )}
+                  </div>
 
-                    </td>
+                  {/* Joined */}
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">Joined</span>
+                    <span className="text-slate-700">
+                      {new Date(user.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
 
-                  </tr>
-                )
-              })}
+                  {/* Actions */}
+                  {(canEditTeam || canDeleteTeam) && (
+                    <div className="mt-4 flex flex-wrap gap-2 border-t
+                      border-slate-100 pt-4">
 
-              {/* Empty State */}
-
-              {users.length === 0 && (
-                <tr>
-
-                  <td
-                    colSpan={7}
-                    className="p-12 text-center"
-                  >
-
-                    <div className="text-slate-500">
-
-                      <p className="font-medium text-slate-700">
-                        No team members yet
-                      </p>
-
-                      <p className="text-sm mt-1">
-                        Add your first team member
-                        to get started.
-                      </p>
-
-                      {canCreateTeam && (
+                      {canEditTeam && (
                         <Link
-                          href="/settings/team/new"
-                          className="
-                            inline-flex
-                            mt-5
-                            rounded-xl
-                            bg-orange-600
-                            px-5
-                            py-3
-                            text-white
-                            font-medium
-                            hover:bg-orange-700
-                          "
+                          href={`/settings/team/${user.id}/edit`}
+                          className="rounded-lg bg-blue-50 px-3 py-2
+                          text-xs font-semibold text-blue-700 hover:bg-blue-100"
                         >
-                          + Add Team Member
+                          Edit
                         </Link>
                       )}
 
+                      {canEditTeam &&
+                        !userIsOwner &&
+                        user.id !== currentUser.id && (
+                          <form action={toggleUserStatus}>
+                            <input type="hidden" name="id" value={user.id} />
+                            <input
+                              type="hidden"
+                              name="status"
+                              value={
+                                user.status === "active"
+                                  ? "inactive"
+                                  : "active"
+                              }
+                            />
+                            <button
+                              type="submit"
+                              className={`rounded-lg px-3 py-2 text-xs
+                              font-semibold ${
+                                user.status === "active"
+                                  ? "bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                  : "bg-green-50 text-green-700 hover:bg-green-100"
+                              }`}
+                            >
+                              {user.status === "active"
+                                ? "Deactivate"
+                                : "Activate"}
+                            </button>
+                          </form>
+                        )}
+
+                      {canDeleteTeam &&
+                        !userIsOwner &&
+                        user.id !== currentUser.id && (
+                          <DeleteUserButton
+                            id={user.id}
+                            action={deleteUser}
+                          />
+                        )}
+
                     </div>
+                  )}
 
-                  </td>
+                </div>
+              )
+            })}
 
+          </div>
+
+          {/* DESKTOP TABLE */}
+          <div className="hidden lg:block w-full overflow-x-auto">
+
+            <table className="w-full min-w-[1000px] text-sm">
+
+              <thead className="bg-slate-50">
+                <tr className="border-b border-slate-200 text-left
+                  text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <th className="px-5 py-4">Name</th>
+                  <th className="px-5 py-4">Email</th>
+                  <th className="px-5 py-4">Role</th>
+                  <th className="px-5 py-4">Locations</th>
+                  <th className="px-5 py-4">Status</th>
+                  <th className="px-5 py-4">Joined</th>
+                  <th className="px-5 py-4">Actions</th>
                 </tr>
-              )}
+              </thead>
 
-            </tbody>
+              <tbody className="divide-y divide-slate-100">
 
-          </table>
+                {users.map((user) => {
+                  const userIsOwner =
+                    user.organizationRole?.name?.toLowerCase() === "owner"
 
-        </div>
+                  return (
+                    <tr
+                      key={user.id}
+                      className="transition hover:bg-slate-50/70"
+                    >
 
-      </div>
+                      <td className="px-5 py-4 font-medium text-slate-900">
+                        {user.name || "Unnamed User"}
+                        {user.id === currentUser.id && (
+                          <span className="ml-2 text-xs text-orange-600">
+                            You
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {user.email}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <span className="rounded-full bg-blue-50 px-3 py-1
+                          text-xs font-semibold capitalize text-blue-700">
+                          {user.organizationRole?.name ?? "No Role"}
+                        </span>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <div className="flex max-w-[250px] flex-wrap gap-2">
+                          {user.userLocations.length === 0 ? (
+                            <span className="text-xs text-slate-400">
+                              No location assigned
+                            </span>
+                          ) : (
+                            user.userLocations.map((ul) => (
+                              <span
+                                key={ul.id}
+                                className="rounded-full border border-orange-200
+                                bg-orange-50 px-2.5 py-1 text-xs text-orange-700"
+                              >
+                                {ul.location.name}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <span className={`rounded-full px-3 py-1 text-xs
+                          font-semibold capitalize ${
+                            user.status === "active"
+                              ? "bg-green-100 text-green-700"
+                              : "bg-red-100 text-red-700"
+                          }`}>
+                          {user.status}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-500">
+                        {new Date(user.createdAt).toLocaleDateString()}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <div className="flex flex-wrap items-center gap-2">
+
+                          {canEditTeam && (
+                            <Link
+                              href={`/settings/team/${user.id}/edit`}
+                              className="rounded-lg bg-blue-50 px-3 py-2
+                              text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                            >
+                              Edit
+                            </Link>
+                          )}
+
+                          {canEditTeam &&
+                            !userIsOwner &&
+                            user.id !== currentUser.id && (
+                              <form action={toggleUserStatus}>
+                                <input type="hidden" name="id" value={user.id} />
+                                <input
+                                  type="hidden"
+                                  name="status"
+                                  value={
+                                    user.status === "active"
+                                      ? "inactive"
+                                      : "active"
+                                  }
+                                />
+                                <button
+                                  type="submit"
+                                  className={`rounded-lg px-3 py-2 text-xs
+                                  font-semibold ${
+                                    user.status === "active"
+                                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                      : "bg-green-50 text-green-700 hover:bg-green-100"
+                                  }`}
+                                >
+                                  {user.status === "active"
+                                    ? "Deactivate"
+                                    : "Activate"}
+                                </button>
+                              </form>
+                            )}
+
+                          {canDeleteTeam &&
+                            !userIsOwner &&
+                            user.id !== currentUser.id && (
+                              <DeleteUserButton
+                                id={user.id}
+                                action={deleteUser}
+                              />
+                            )}
+
+                        </div>
+                      </td>
+
+                    </tr>
+                  )
+                })}
+
+              </tbody>
+
+            </table>
+
+          </div>
+
+        </>
+      )}
 
     </div>
-  )
+
+  </div>
+)
+
 }

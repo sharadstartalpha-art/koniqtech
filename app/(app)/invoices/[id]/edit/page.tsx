@@ -1,31 +1,32 @@
-import { auth } from "@/auth"
-import prisma from "@/shared/lib/prisma"
-import { notFound, redirect } from "next/navigation"
-import InvoiceForm from "../../create/InvoiceForm"
 
-import Link from "next/link"
-export const dynamic = "force-dynamic"
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
+import { notFound, redirect } from "next/navigation";
+import InvoiceForm from "../../create/InvoiceForm";
+import Link from "next/link";
+
+export const dynamic = "force-dynamic";
 
 export default async function EditInvoicePage({
   params,
 }: {
   params: Promise<{
-    id: string
-  }>
+    id: string;
+  }>;
 }) {
-  const session = await auth()
+  const session = await auth();
 
   if (!session?.user) {
-    redirect("/login")
+    redirect("/login");
   }
 
-  const orgId = session.user.orgId
+  const orgId = session.user.orgId;
 
   if (!orgId) {
-    redirect("/welcome")
+    redirect("/welcome");
   }
 
-  const { id } = await params
+  const { id } = await params;
 
   const [invoice, customers, jobs] = await Promise.all([
     prisma.invoice.findFirst({
@@ -42,6 +43,12 @@ export default async function EditInvoicePage({
       orderBy: {
         firstName: "asc",
       },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        companyName: true,
+      },
     }),
 
     prisma.job.findMany({
@@ -51,48 +58,65 @@ export default async function EditInvoicePage({
       orderBy: {
         createdAt: "desc",
       },
+      select: {
+        id: true,
+        title: true,
+        customerId: true,
+        quote: {
+          select: {
+            id: true,
+            quoteNumber: true,
+            status: true,
+            subtotal: true,
+            tax: true,
+            total: true,
+          },
+        },
+      },
     }),
-  ])
+  ]);
 
   if (!invoice) {
-    notFound()
+    notFound();
   }
 
+  // Convert Prisma Decimal values into numbers for the client component.
+  const formJobs = jobs.map((job) => ({
+    ...job,
+    quote: job.quote
+      ? {
+          ...job.quote,
+          subtotal: Number(job.quote.subtotal),
+          tax: Number(job.quote.tax),
+          total: Number(job.quote.total),
+        }
+      : null,
+  }));
+
   return (
-    <div className="max-w-5xl mx-auto space-y-8">
+    <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-3xl font-bold sm:text-5xl">
+            Edit Invoice
+          </h1>
 
-      <div className="flex items-center justify-between">
+          <p className="mt-2 text-slate-500">
+            Update invoice information.
+          </p>
+        </div>
 
-  <div>
-
-    <h1 className="text-5xl font-bold">
-      Edit Invoice
-    </h1>
-
-    <p className="text-slate-500 mt-2">
-      Update invoice information.
-    </p>
-
-  </div>
-
-  <Link
-    href={`/invoices/${invoice.id}`}
-    className="
-      border
-      px-5
-      py-3
-      rounded-xl
-      hover:bg-slate-100
-    "
-  >
-    ← Back
-  </Link>
-
-</div>
+        <Link
+          href={`/invoices/${invoice.id}`}
+          className="w-fit rounded-xl border px-5 py-3 hover:bg-slate-100"
+        >
+          ← Back
+        </Link>
+      </div>
 
       <InvoiceForm
         customers={customers}
-        jobs={jobs}
+        jobs={formJobs}
         invoice={{
           id: invoice.id,
           customerId: invoice.customerId,
@@ -107,7 +131,6 @@ export default async function EditInvoicePage({
           status: invoice.status,
         }}
       />
-
     </div>
-  )
+  );
 }

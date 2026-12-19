@@ -1,575 +1,299 @@
-import { auth } from "@/auth"
-import prisma from "@/shared/lib/prisma"
-import { NextRequest, NextResponse } from "next/server"
-import {
-  Prisma,
-  InvoiceStatus,
-} from "@prisma/client"
+
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
+import { NextRequest, NextResponse } from "next/server";
+import { Prisma, InvoiceStatus } from "@prisma/client";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
 
 export async function PUT(
   request: NextRequest,
-  {
-    params,
-  }: {
-    params: Promise<{
-      id: string
-    }>
-  }
+  { params }: RouteContext
 ) {
-
   try {
-
-    /* --------------------------------
-       AUTHENTICATION
-    -------------------------------- */
-
-    const session = await auth()
+    const session = await auth();
 
     if (!session?.user?.orgId) {
-
       return NextResponse.json(
-        {
-          error: "Unauthorized",
-        },
-        {
-          status: 401,
-        }
-      )
-
+        { error: "Unauthorized." },
+        { status: 401 }
+      );
     }
 
-    const orgId =
-      session.user.orgId
+    const orgId = session.user.orgId;
+    const { id } = await params;
 
-    const { id } =
-      await params
+    const invoice = await prisma.invoice.findFirst({
+      where: { id, orgId },
+    });
 
-    /* --------------------------------
-       REQUEST BODY
-    -------------------------------- */
+    if (!invoice) {
+      return NextResponse.json(
+        { error: "Invoice not found." },
+        { status: 404 }
+      );
+    }
 
-    const body =
-      await request.json()
+    const body = await request.json();
 
     const {
       customerId,
       jobId,
       invoiceNumber,
-      subtotal,
-      tax,
       dueDate,
       status,
-    } = body
-
-    /* --------------------------------
-       REQUIRED FIELDS
-    -------------------------------- */
+    } = body;
 
     if (
-      !customerId ||
-      !jobId ||
-      !invoiceNumber
+      typeof customerId !== "string" ||
+      !customerId.trim() ||
+      typeof jobId !== "string" ||
+      !jobId.trim() ||
+      typeof invoiceNumber !== "string" ||
+      !invoiceNumber.trim()
     ) {
-
       return NextResponse.json(
         {
           error:
             "Customer, job and invoice number are required.",
         },
-        {
-          status: 400,
-        }
-      )
-
+        { status: 400 }
+      );
     }
 
-    /* --------------------------------
-       FIND EXISTING INVOICE
-    -------------------------------- */
-
-    const invoice =
-      await prisma.invoice.findFirst({
-
-        where: {
-          id,
-          orgId,
-        },
-
-      })
-
-    if (!invoice) {
-
-      return NextResponse.json(
-        {
-          error:
-            "Invoice not found.",
-        },
-        {
-          status: 404,
-        }
-      )
-
-    }
-
-    /* --------------------------------
-       VALIDATE STATUS
-    -------------------------------- */
-
-    const validStatuses =
-      Object.values(
-        InvoiceStatus
-      )
+    const cleanInvoiceNumber = invoiceNumber.trim();
 
     if (
-      status &&
-      !validStatuses.includes(
+      status !== undefined &&
+      !Object.values(InvoiceStatus).includes(
         status as InvoiceStatus
       )
     ) {
-
       return NextResponse.json(
-        {
-          error:
-            "Invalid invoice status.",
-        },
-        {
-          status: 400,
-        }
-      )
-
-    }
-
-    const invoiceStatus =
-      status
-        ? status as InvoiceStatus
-        : invoice.status
-
-    /* --------------------------------
-       CONVERT AMOUNTS
-    -------------------------------- */
-
-    const subtotalNumber =
-      Number(subtotal ?? 0)
-
-    const taxNumber =
-      Number(tax ?? 0)
-
-    if (
-      !Number.isFinite(
-        subtotalNumber
-      ) ||
-      !Number.isFinite(
-        taxNumber
-      )
-    ) {
-
-      return NextResponse.json(
-        {
-          error:
-            "Subtotal and tax must be valid numbers.",
-        },
-        {
-          status: 400,
-        }
-      )
-
+        { error: "Invalid invoice status." },
+        { status: 400 }
+      );
     }
 
     if (
-      subtotalNumber < 0 ||
-      taxNumber < 0
+      dueDate !== undefined &&
+      dueDate !== null &&
+      (
+        typeof dueDate !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+        Number.isNaN(
+          new Date(`${dueDate}T00:00:00`).getTime()
+        )
+      )
     ) {
-
       return NextResponse.json(
-        {
-          error:
-            "Subtotal and tax cannot be negative.",
-        },
-        {
-          status: 400,
-        }
-      )
-
+        { error: "Invalid due date." },
+        { status: 400 }
+      );
     }
 
-    /* --------------------------------
-       CALCULATE TOTAL AUTOMATICALLY
-    -------------------------------- */
-
-    const totalNumber =
-      subtotalNumber +
-      taxNumber
-
-    /* --------------------------------
-       CHECK CUSTOMER
-    -------------------------------- */
-
-    const customer =
-      await prisma.customer.findFirst({
-
-        where: {
-          id: customerId,
-          orgId,
+    const job = await prisma.job.findFirst({
+      where: {
+        id: jobId,
+        orgId,
+        customerId,
+      },
+      include: {
+        quote: {
+          select: {
+            id: true,
+            quoteNumber: true,
+            status: true,
+            subtotal: true,
+            tax: true,
+            total: true,
+            customerId: true,
+            orgId: true,
+          },
         },
-
-      })
-
-    if (!customer) {
-
-      return NextResponse.json(
-        {
-          error:
-            "Customer not found.",
-        },
-        {
-          status: 404,
-        }
-      )
-
-    }
-
-    /* --------------------------------
-       CHECK JOB
-    -------------------------------- */
-
-    const job =
-      await prisma.job.findFirst({
-
-        where: {
-          id: jobId,
-          orgId,
-          customerId,
-        },
-
-      })
+      },
+    });
 
     if (!job) {
+      return NextResponse.json(
+        { error: "Job not found for this customer." },
+        { status: 404 }
+      );
+    }
 
+    const quote = job.quote;
+
+    if (!quote || quote.orgId !== orgId) {
       return NextResponse.json(
         {
           error:
-            "Job not found for this customer.",
+            "This job does not have a linked quote. Create a quote first.",
         },
-        {
-          status: 404,
-        }
-      )
-
+        { status: 400 }
+      );
     }
 
-    /* --------------------------------
-       CLEAN INVOICE NUMBER
-    -------------------------------- */
-
-    const cleanInvoiceNumber =
-      invoiceNumber.trim()
-
-    if (!cleanInvoiceNumber) {
-
+    if (quote.customerId !== customerId) {
       return NextResponse.json(
         {
           error:
-            "Invoice number is required.",
+            "The linked quote belongs to a different customer.",
         },
-        {
-          status: 400,
-        }
-      )
-
+        { status: 400 }
+      );
     }
 
-    /* --------------------------------
-       CHECK DUPLICATE INVOICE NUMBER
-    -------------------------------- */
-
-    const duplicate =
-      await prisma.invoice.findFirst({
-
-        where: {
-
-          invoiceNumber:
-            cleanInvoiceNumber,
-
-          NOT: {
-            id,
-          },
-
+    if (quote.status !== "approved") {
+      return NextResponse.json(
+        {
+          error:
+            `Quote ${quote.quoteNumber} is ${quote.status}. Only approved quotes can be invoiced.`,
         },
+        { status: 400 }
+      );
+    }
 
-      })
+    const duplicate = await prisma.invoice.findFirst({
+      where: {
+        invoiceNumber: cleanInvoiceNumber,
+        NOT: { id },
+      },
+      select: { id: true },
+    });
 
     if (duplicate) {
-
       return NextResponse.json(
-        {
-          error:
-            "Invoice number already exists.",
-        },
-        {
-          status: 400,
-        }
-      )
-
+        { error: "Invoice number already exists." },
+        { status: 409 }
+      );
     }
 
-    /* --------------------------------
-       UPDATE INVOICE
-    -------------------------------- */
+    // Ignore any amount sent by the browser.
+    // The approved quote is the source of truth.
+    const subtotal = new Prisma.Decimal(quote.subtotal);
+    const tax = new Prisma.Decimal(quote.tax);
+    const total = subtotal.plus(tax);
 
-    const updated =
-      await prisma.invoice.update({
-
-        where: {
-          id,
-        },
-
-        data: {
-
-          customerId,
-
-          jobId,
-
-          invoiceNumber:
-            cleanInvoiceNumber,
-
-          subtotal:
-            new Prisma.Decimal(
-              subtotalNumber
-            ),
-
-          tax:
-            new Prisma.Decimal(
-              taxNumber
-            ),
-
-          /* IMPORTANT:
-             Total is calculated
-             on the server.
-          */
-
-          total:
-            new Prisma.Decimal(
-              totalNumber
-            ),
-
-          dueDate:
-            dueDate
-              ? new Date(
-                  `${dueDate}T00:00:00`
-                )
-              : null,
-
-          status:
-            invoiceStatus,
-
-        },
-
-      })
-
-    /* --------------------------------
-       RESPONSE
-    -------------------------------- */
-
-    return NextResponse.json(
-      {
-        id: updated.id,
-
-        invoiceNumber:
-          updated.invoiceNumber,
-
-        customerId:
-          updated.customerId,
-
-        jobId:
-          updated.jobId,
-
-        subtotal:
-          Number(updated.subtotal),
-
-        tax:
-          Number(updated.tax),
-
-        total:
-          Number(updated.total),
-
+    const updated = await prisma.invoice.update({
+      where: { id },
+      data: {
+        customerId,
+        jobId: job.id,
+        locationId: job.locationId,
+        invoiceNumber: cleanInvoiceNumber,
+        subtotal,
+        tax,
+        total,
         dueDate:
-          updated.dueDate,
-
+          dueDate
+            ? new Date(`${dueDate}T00:00:00`)
+            : null,
         status:
-          updated.status,
-      }
-    )
+          status !== undefined
+            ? (status as InvoiceStatus)
+            : invoice.status,
+      },
+    });
 
-  }
-
-  catch (error: any) {
-
-    console.error(
-      "UPDATE INVOICE ERROR:",
-      error
-    )
+    return NextResponse.json({
+      id: updated.id,
+      invoiceNumber: updated.invoiceNumber,
+      customerId: updated.customerId,
+      jobId: updated.jobId,
+      subtotal: Number(updated.subtotal),
+      tax: Number(updated.tax),
+      total: Number(updated.total),
+      dueDate: updated.dueDate,
+      status: updated.status,
+    });
+  } catch (error: unknown) {
+    console.error("UPDATE INVOICE ERROR:", error);
 
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          "Failed to update invoice.",
-
+          error instanceof Error
+            ? error.message
+            : "Failed to update invoice.",
         code:
-          error?.code || null,
+          error instanceof Prisma.PrismaClientKnownRequestError
+            ? error.code
+            : null,
       },
-      {
-        status: 500,
-      }
-    )
-
+      { status: 500 }
+    );
   }
-
 }
 
-
 /* =====================================================
-   DELETE INVOICE
+   DELETE / ARCHIVE INVOICE
 ===================================================== */
 
 export async function DELETE(
   request: NextRequest,
-  {
-    params,
-  }: {
-    params: Promise<{
-      id: string
-    }>
-  }
+  { params }: RouteContext
 ) {
-
   try {
-
-    const session =
-      await auth()
+    const session = await auth();
 
     if (!session?.user?.orgId) {
-
       return NextResponse.json(
-        {
-          error: "Unauthorized",
-        },
-        {
-          status: 401,
-        }
-      )
-
+        { error: "Unauthorized." },
+        { status: 401 }
+      );
     }
 
-    const orgId =
-      session.user.orgId
+    const orgId = session.user.orgId;
+    const userId = session.user.id;
+    const { id } = await params;
 
-    const userId =
-      session.user.id
-
-    const { id } =
-      await params
-
-    /* --------------------------------
-       FIND INVOICE
-    -------------------------------- */
-
-    const invoice =
-      await prisma.invoice.findFirst({
-
-        where: {
-          id,
-          orgId,
-        },
-
-      })
+    const invoice = await prisma.invoice.findFirst({
+      where: {
+        id,
+        orgId,
+      },
+    });
 
     if (!invoice) {
-
       return NextResponse.json(
-        {
-          error:
-            "Invoice not found.",
-        },
-        {
-          status: 404,
-        }
-      )
-
+        { error: "Invoice not found." },
+        { status: 404 }
+      );
     }
-
-    /* --------------------------------
-       ALREADY ARCHIVED
-    -------------------------------- */
 
     if (invoice.archivedAt) {
-
       return NextResponse.json(
-        {
-          error:
-            "Invoice is already archived.",
-        },
-        {
-          status: 400,
-        }
-      )
-
+        { error: "Invoice is already archived." },
+        { status: 400 }
+      );
     }
 
-    /* --------------------------------
-       ARCHIVE
-    -------------------------------- */
-
-    const archived =
-      await prisma.invoice.update({
-
-        where: {
-          id,
-        },
-
-        data: {
-
-          archivedAt:
-            new Date(),
-
-          archivedById:
-            userId,
-
-        },
-
-      })
+    const archived = await prisma.invoice.update({
+      where: { id },
+      data: {
+        archivedAt: new Date(),
+        archivedById: userId,
+      },
+    });
 
     return NextResponse.json({
-
       success: true,
-
       archived: true,
-
-      invoiceId:
-        archived.id,
-
-    })
-
-  }
-
-  catch (error: any) {
-
-    console.error(
-      "ARCHIVE INVOICE ERROR:",
-      error
-    )
+      invoiceId: archived.id,
+    });
+  } catch (error: unknown) {
+    console.error("ARCHIVE INVOICE ERROR:", error);
 
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          "Failed to archive invoice.",
+          error instanceof Error
+            ? error.message
+            : "Failed to archive invoice.",
       },
-      {
-        status: 500,
-      }
-    )
-
+      { status: 500 }
+    );
   }
-
 }

@@ -1,848 +1,440 @@
-"use client"
 
-import {
-  useMemo,
-  useState,
-  useEffect,
-} from "react"
+"use client";
 
-import { useRouter } from "next/navigation"
-import { InvoiceStatus } from "@prisma/client"
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { InvoiceStatus } from "@prisma/client";
+
 interface Customer {
-  id: string
-  firstName: string | null
-  lastName: string | null
-  companyName: string | null
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  companyName: string | null;
 }
 
 interface Job {
-  id: string
-  title: string
-  customerId: string
+  id: string;
+  title: string;
+  customerId: string;
+  quote: {
+    id: string;
+    quoteNumber: string;
+    status: string;
+    subtotal: number;
+    tax: number;
+    total: number;
+  } | null;
 }
 
 interface InvoiceData {
-  id: string
-  customerId: string
-  jobId: string
-  invoiceNumber: string
-  subtotal: number
-  tax: number
-  total: number
-  dueDate: string
- status: InvoiceStatus
+  id: string;
+  customerId: string;
+  jobId: string;
+  invoiceNumber: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  dueDate: string | null;
+  status: InvoiceStatus;
 }
 
-interface InvoiceFormProps {
-  customers: Customer[]
-  jobs: Job[]
-  invoice?: InvoiceData
+interface Props {
+  customers: Customer[];
+  jobs: Job[];
+  invoice?: InvoiceData;
 }
+
+const money = (value: number) =>
+  `$${Number(value).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
 export default function InvoiceForm({
   customers,
   jobs,
   invoice,
-}: InvoiceFormProps) {
-
-  const router = useRouter()
-
-  const [loading, setLoading] =
-    useState(false)
-
-  const [customerId, setCustomerId] =
-    useState(
-      invoice?.customerId ?? ""
-    )
-
-  const [jobId, setJobId] =
-    useState(
-      invoice?.jobId ?? ""
-    )
-
-  const [invoiceNumber, setInvoiceNumber] =
-    useState(
-      invoice?.invoiceNumber ??
-      `INV-${Date.now()}`
-    )
-
- const [status, setStatus] =
-  useState<InvoiceStatus>(
-    invoice?.status ??
-    InvoiceStatus.draft
-  )
-
-  const [dueDate, setDueDate] =
-    useState(
-      invoice?.dueDate ?? ""
-    )
-
-  const [subtotal, setSubtotal] =
-    useState(
-      invoice?.subtotal ?? 0
-    )
-
-  const [tax, setTax] =
-    useState(
-      invoice?.tax ?? 0
-    )
-
-  /* --------------------------------
-     AUTOMATIC TOTAL
-  -------------------------------- */
-
-  const total = useMemo(() => {
-
-    return (
-      Number(subtotal || 0) +
-      Number(tax || 0)
-    )
-
-  }, [
-    subtotal,
-    tax,
-  ])
-
-  /* --------------------------------
-     FILTER JOBS BY CUSTOMER
-  -------------------------------- */
-
-  const filteredJobs =
-    useMemo(() => {
-
-      if (!customerId) {
-        return []
-      }
-
-      return jobs.filter(
-        (job) =>
-          job.customerId === customerId
-      )
-
-    }, [
-      jobs,
-      customerId,
-    ])
-
-  /* --------------------------------
-     CLEAR JOB WHEN CUSTOMER CHANGES
-  -------------------------------- */
-
-  useEffect(() => {
-
-    if (
-      jobId &&
-      !filteredJobs.some(
-        (job) =>
-          job.id === jobId
-      )
-    ) {
-
-      setJobId("")
-
-    }
-
-  }, [
-    filteredJobs,
-    jobId,
-  ])
-
-  /* --------------------------------
-     SUBMIT
-  -------------------------------- */
-
-  async function handleSubmit(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
-
-    e.preventDefault()
-
-    if (!customerId) {
-
-      alert(
-        "Please select a customer."
-      )
-
-      return
-
-    }
-
-    if (!jobId) {
-
-      alert(
-        "Please select a job."
-      )
-
-      return
-
-    }
-
-    if (!invoiceNumber.trim()) {
-
-      alert(
-        "Invoice number is required."
-      )
-
-      return
-
-    }
-
-    setLoading(true)
-
-    try {
-
-      const response =
-        await fetch(
-          invoice
-            ? `/api/invoices/${invoice.id}`
-            : "/api/invoices",
-          {
-            method:
-              invoice
-                ? "PUT"
-                : "POST",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body:
-              JSON.stringify({
-
-                customerId,
-
-                jobId,
-
-                invoiceNumber:
-                  invoiceNumber.trim(),
-
-                status,
-
-                dueDate:
-                  dueDate || null,
-
-                subtotal:
-                  Number(subtotal || 0),
-
-                tax:
-                  Number(tax || 0),
-
-              }),
-          }
-        )
-
-      const data =
-        await response.json()
-
-      if (!response.ok) {
-
-        throw new Error(
-          data.error ??
-          "Unable to save invoice."
-        )
-
-      }
-
-      router.push(
-        `/invoices/${data.id}`
-      )
-
-      router.refresh()
-
-    }
-    catch (error: any) {
-
-      alert(
-        error?.message ??
-        "Something went wrong."
-      )
-
-    }
-    finally {
-
-      setLoading(false)
-
-    }
-
+}: Props) {
+  const router = useRouter();
+
+  const isEditing = Boolean(invoice);
+
+  const [loading, setLoading] = useState(false);
+
+  const [customerId, setCustomerId] = useState(
+    invoice?.customerId ?? ""
+  );
+
+  const [jobId, setJobId] = useState(
+    invoice?.jobId ?? ""
+  );
+
+  const [invoiceNumber, setInvoiceNumber] = useState(
+    invoice?.invoiceNumber ?? `INV-${Date.now()}`
+  );
+
+  const [status, setStatus] = useState<InvoiceStatus>(
+    invoice?.status ?? InvoiceStatus.draft
+  );
+
+  const [dueDate, setDueDate] = useState(
+    invoice?.dueDate
+      ? invoice.dueDate.substring(0, 10)
+      : ""
+  );
+
+  const [error, setError] = useState("");
+
+  const filteredJobs = useMemo(
+    () => jobs.filter((job) => job.customerId === customerId),
+    [jobs, customerId]
+  );
+
+  const selectedJob = jobs.find(
+    (job) => job.id === jobId
+  );
+
+  const approvedQuote =
+    selectedJob?.quote?.status === "approved"
+      ? selectedJob.quote
+      : null;
+
+  const subtotal = approvedQuote?.subtotal ?? 0;
+  const tax = approvedQuote?.tax ?? 0;
+  const total = approvedQuote?.total ?? subtotal + tax;
+
+  function handleCustomerChange(value: string) {
+    setCustomerId(value);
+    setJobId("");
+    setError("");
   }
 
+  function handleJobChange(value: string) {
+    setJobId(value);
+    setError("");
+
+    const job = jobs.find((item) => item.id === value);
+
+    if (!value) return;
+
+    if (!job?.quote) {
+      setError(
+        "This job does not have a linked quote. Please create and approve a quote first."
+      );
+    } else if (job.quote.status !== "approved") {
+      setError(
+        `The linked quote (${job.quote.quoteNumber}) is ${job.quote.status}. Only approved quotes can be invoiced.`
+      );
+    }
+  }
+
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+    setError("");
+
+    if (!customerId || !jobId || !invoiceNumber.trim()) {
+      setError(
+        "Please select a customer, job and enter an invoice number."
+      );
+      return;
+    }
+
+    if (!approvedQuote) {
+      setError(
+        "An approved quote is required before saving this invoice."
+      );
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const url = isEditing
+        ? `/api/invoices/${invoice!.id}`
+        : "/api/invoices";
+
+      const response = await fetch(url, {
+        method: isEditing ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          customerId,
+          jobId,
+          invoiceNumber: invoiceNumber.trim(),
+          status,
+          dueDate: dueDate || null,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            `Unable to ${isEditing ? "update" : "create"} invoice.`
+        );
+      }
+
+      router.push(`/invoices/${data.id}`);
+      router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const inputClass =
+    "w-full min-w-0 rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100";
+
   return (
-
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-8"
-    >
-
-      {/* --------------------------------
-          INVOICE DETAILS
-      -------------------------------- */}
-
-      <div
-        className="
-          bg-white
-          border
-          rounded-3xl
-          p-8
-        "
-      >
-
-        <h2 className="text-2xl font-bold mb-8">
+    <form onSubmit={handleSubmit} className="space-y-8">
+      <section className="rounded-3xl border bg-white p-5 sm:p-8">
+        <h2 className="mb-7 text-xl font-bold sm:text-2xl">
           Invoice Details
         </h2>
 
-        <div
-          className="
-            grid
-            grid-cols-1
-            md:grid-cols-2
-            gap-6
-          "
-        >
-
-          {/* CUSTOMER */}
-
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Customer
             </label>
 
             <select
               value={customerId}
               onChange={(e) =>
-                setCustomerId(
-                  e.target.value
-                )
+                handleCustomerChange(e.target.value)
               }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              className={inputClass}
               required
             >
+              <option value="">Select Customer</option>
 
-              <option value="">
-                Select Customer
-              </option>
-
-              {customers.map(
-                (customer) => (
-
-                  <option
-                    key={customer.id}
-                    value={customer.id}
-                  >
-
-                    {customer.companyName
-                      ? customer.companyName
-                      : `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim()
-                    }
-
-                  </option>
-
-                )
-              )}
-
+              {customers.map((customer) => (
+                <option key={customer.id} value={customer.id}>
+                  {customer.companyName ||
+                    `${customer.firstName ?? ""} ${
+                      customer.lastName ?? ""
+                    }`.trim()}
+                </option>
+              ))}
             </select>
-
           </div>
 
-          {/* JOB */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Job
             </label>
 
             <select
               value={jobId}
               onChange={(e) =>
-                setJobId(
-                  e.target.value
-                )
+                handleJobChange(e.target.value)
               }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              className={inputClass}
               required
               disabled={!customerId}
             >
-
               <option value="">
-
                 {!customerId
                   ? "Select customer first"
-                  : filteredJobs.length === 0
-                  ? "No jobs for this customer"
-                  : "Select Job"
-                }
-
+                  : "Select Job"}
               </option>
 
-              {filteredJobs.map(
-                (job) => (
-
-                  <option
-                    key={job.id}
-                    value={job.id}
-                  >
-                    {job.title}
-                  </option>
-
-                )
-              )}
-
+              {filteredJobs.map((job) => (
+                <option key={job.id} value={job.id}>
+                  {job.title}
+                </option>
+              ))}
             </select>
-
           </div>
 
-          {/* INVOICE NUMBER */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Invoice Number
             </label>
 
             <input
               value={invoiceNumber}
               onChange={(e) =>
-                setInvoiceNumber(
-                  e.target.value
-                )
+                setInvoiceNumber(e.target.value)
               }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              className={inputClass}
               required
             />
-
           </div>
 
-          {/* STATUS */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Status
             </label>
 
             <select
               value={status}
               onChange={(e) =>
-  setStatus(
-    e.target.value as InvoiceStatus
-  )
-}
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+                setStatus(e.target.value as InvoiceStatus)
+              }
+              className={inputClass}
             >
-
-              <option value="draft">
-                Draft
-              </option>
-
-              <option value="sent">
-                Sent
-              </option>
-
-              <option value="paid">
-                Paid
-              </option>
-
-              <option value="overdue">
-                Overdue
-              </option>
-
-              <option value="cancelled">
-                Cancelled
-              </option>
-
+              <option value="draft">Draft</option>
+              <option value="sent">Sent</option>
+              <option value="paid">Paid</option>
+              <option value="overdue">Overdue</option>
+              <option value="cancelled">Cancelled</option>
             </select>
-
           </div>
 
-          {/* DUE DATE */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Due Date
             </label>
 
             <input
               type="date"
               value={dueDate}
-              onChange={(e) =>
-                setDueDate(
-                  e.target.value
-                )
-              }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              onChange={(e) => setDueDate(e.target.value)}
+              className={inputClass}
             />
-
           </div>
+        </div>
+      </section>
 
+      <section className="rounded-3xl border bg-white p-5 sm:p-8">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-bold sm:text-2xl">
+            Invoice Amounts
+          </h2>
+
+          {approvedQuote && (
+            <span className="rounded-full bg-green-100 px-3 py-1 text-sm font-medium text-green-700">
+              Approved Quote
+            </span>
+          )}
         </div>
 
-      </div>
+        {approvedQuote ? (
+          <div className="mb-6 rounded-xl border border-green-200 bg-green-50 p-4">
+            <p className="font-semibold text-green-900">
+              Quote: {approvedQuote.quoteNumber}
+            </p>
 
-      {/* --------------------------------
-          AMOUNTS
-      -------------------------------- */}
+            <p className="mt-1 text-sm text-green-800">
+              Amounts loaded from the approved job quote.
+            </p>
+          </div>
+        ) : (
+          <div className="mb-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">
+            {jobId
+              ? error || "An approved quote is required."
+              : "Select a customer and job to load the approved quote amounts."}
+          </div>
+        )}
 
-      <div
-        className="
-          bg-white
-          border
-          rounded-3xl
-          p-8
-        "
-      >
-
-        <h2 className="text-2xl font-bold mb-8">
-          Invoice Amounts
-        </h2>
-
-        <div
-          className="
-            grid
-            grid-cols-1
-            lg:grid-cols-3
-            gap-6
-          "
-        >
-
-          {/* SUBTOTAL */}
-
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Subtotal
             </label>
 
             <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={subtotal}
-              onChange={(e) =>
-                setSubtotal(
-                  Number(
-                    e.target.value || 0
-                  )
-                )
-              }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              value={money(subtotal)}
+              readOnly
+              className={`${inputClass} bg-slate-100 font-semibold`}
             />
-
           </div>
 
-          {/* TAX */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Tax
             </label>
 
             <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={tax}
-              onChange={(e) =>
-                setTax(
-                  Number(
-                    e.target.value || 0
-                  )
-                )
-              }
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-              "
+              value={money(tax)}
+              readOnly
+              className={`${inputClass} bg-slate-100 font-semibold`}
             />
-
           </div>
 
-          {/* TOTAL */}
-
           <div>
-
-            <label
-              className="
-                block
-                mb-2
-                font-medium
-              "
-            >
+            <label className="mb-2 block font-medium">
               Total
             </label>
 
             <input
-              type="text"
-              value={total.toFixed(2)}
+              value={money(total)}
               readOnly
-              className="
-                w-full
-                border
-                rounded-xl
-                p-4
-                bg-slate-100
-                font-bold
-                cursor-not-allowed
-              "
+              className={`${inputClass} bg-slate-100 font-bold text-green-700`}
             />
-
           </div>
-
         </div>
 
-        {/* SUMMARY */}
-
-        <div
-          className="
-            mt-10
-            border
-            rounded-2xl
-            bg-slate-50
-            p-8
-          "
-        >
-
-          <h3
-            className="
-              text-xl
-              font-bold
-              mb-6
-            "
-          >
+        <div className="mt-8 rounded-2xl border bg-slate-50 p-5 sm:p-8">
+          <h3 className="mb-6 text-lg font-bold">
             Invoice Summary
           </h3>
 
           <div className="space-y-4">
-
-            <div
-              className="
-                flex
-                justify-between
-              "
-            >
-
-              <span className="text-slate-600">
-                Subtotal
-              </span>
-
-              <span className="font-semibold">
-                $
-                {Number(subtotal).toLocaleString(
-                  undefined,
-                  {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  }
-                )}
-              </span>
-
+            <div className="flex justify-between gap-4">
+              <span className="text-slate-600">Subtotal</span>
+              <strong>{money(subtotal)}</strong>
             </div>
 
-            <div
-              className="
-                flex
-                justify-between
-              "
-            >
-
-              <span className="text-slate-600">
-                Tax
-              </span>
-
-              <span className="font-semibold">
-                $
-                {Number(tax).toLocaleString(
-                  undefined,
-                  {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  }
-                )}
-              </span>
-
+            <div className="flex justify-between gap-4">
+              <span className="text-slate-600">Tax</span>
+              <strong>{money(tax)}</strong>
             </div>
 
-            <div
-              className="
-                border-t
-                pt-4
-                flex
-                justify-between
-              "
-            >
+            <div className="flex justify-between gap-4 border-t pt-4">
+              <span className="text-lg font-bold">Total</span>
 
-              <span
-                className="
-                  text-xl
-                  font-bold
-                "
-              >
-                Total
+              <span className="text-2xl font-bold text-green-600">
+                {money(total)}
               </span>
-
-              <span
-                className="
-                  text-2xl
-                  font-bold
-                  text-green-600
-                "
-              >
-                $
-                {total.toLocaleString(
-                  undefined,
-                  {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  }
-                )}
-              </span>
-
             </div>
-
           </div>
-
         </div>
+      </section>
 
-      </div>
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+        >
+          {error}
+        </div>
+      )}
 
-      {/* --------------------------------
-          BUTTONS
-      -------------------------------- */}
-
-      <div
-        className="
-          flex
-          items-center
-          gap-4
-        "
-      >
-
+      <div className="flex flex-col gap-3 sm:flex-row">
         <button
           type="submit"
-          disabled={loading}
-          className="
-            bg-orange-600
-            hover:bg-orange-700
-            disabled:bg-slate-400
-            disabled:cursor-not-allowed
-            text-white
-            px-8
-            py-4
-            rounded-2xl
-            font-semibold
-            transition
-          "
+          disabled={loading || !approvedQuote}
+          className="rounded-2xl bg-orange-600 px-8 py-4 font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-slate-400"
         >
-
           {loading
-            ? "Saving..."
-            : invoice
-            ? "Update Invoice"
-            : "Create Invoice"
-          }
-
+            ? isEditing
+              ? "Updating Invoice..."
+              : "Creating Invoice..."
+            : isEditing
+              ? "Update Invoice"
+              : "Create Invoice"}
         </button>
 
         <button
           type="button"
-          onClick={() =>
-            router.push("/invoices")
-          }
+          onClick={() => router.push("/invoices")}
           disabled={loading}
-          className="
-            border
-            border-slate-300
-            hover:bg-slate-100
-            px-8
-            py-4
-            rounded-2xl
-            font-semibold
-            transition
-          "
+          className="rounded-2xl border border-slate-300 px-8 py-4 font-semibold hover:bg-slate-100"
         >
           Cancel
         </button>
-
       </div>
-
     </form>
-
-  )
+  );
 }

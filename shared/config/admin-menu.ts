@@ -205,6 +205,40 @@ const DemoRequests: AdminMenuItem = {
   badge: "NEW",
 }
 
+const ExternalPartners: AdminMenuItem = {
+  label: "External Partners",
+  icon: Briefcase,
+  children: [
+    {
+      label: "Dashboard",
+      href: "/admin/partners",
+      icon: LayoutDashboard,
+    },
+    {
+      label: "All Partners",
+      href: "/admin/partners/list",
+      icon: Users,
+    },
+    {
+      label: "Agreements",
+      href: "/admin/partners/agreements",
+      icon: FileText,
+    },
+    {
+      label: "Commissions",
+      href: "/admin/partners/commissions",
+      icon: CircleDollarSign,
+    },
+    {
+      label: "Payouts",
+      href: "/admin/partners/payouts",
+      icon: CreditCard,
+    },
+  ],
+}
+
+
+
 const Campaigns: AdminMenuItem = {
   label: "Campaigns",
   href: "/admin/campaigns",
@@ -333,14 +367,11 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
     title: "Sales",
 
     items: [
-
-      Companies,
-
-      Leads,
-
-      DemoRequests,
-
-    ],
+    Companies,
+    Leads,
+    DemoRequests,
+    ExternalPartners,
+  ],
   },
 
   /* ------------------------------------------------------ */

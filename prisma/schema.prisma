@@ -244,6 +244,8 @@ model Organization {
   WarehouseTransaction WarehouseTransaction[]
   SubscriptionPayment  SubscriptionPayment[]
 
+  salesPartners SalesPartner[]
+
   aiConversations AiConversation[]
 
   aiAgents AiAgent[]
@@ -259,6 +261,7 @@ model Organization {
   aiApprovals     AiApproval[]
   AiLeadSearch    AiLeadSearch[]
   AiLeadCandidate AiLeadCandidate[]
+  PartnerLead     PartnerLead[]
 }
 
 model User {
@@ -495,6 +498,8 @@ model User {
   JobNote              JobNote[]
   UserJobDocument      UserJobDocument[]
   WarehouseTransaction WarehouseTransaction[]
+
+  partnerMembership PartnerMember?
 
   opportunities Opportunity[] @relation("OpportunityOwner")
 
@@ -1785,7 +1790,8 @@ model SubscriptionPayment {
 
   paypalPaymentId String?
 
-  amount Decimal @db.Decimal(12, 2)
+  amount            Decimal            @db.Decimal(12, 2)
+  partnerCommission PartnerCommission?
 
   currency String
 
@@ -6657,4 +6663,200 @@ model AiLeadSearchResult {
 
   @@unique([searchId, candidateId])
   @@index([candidateId])
+}
+
+// =============================================================
+// partnership models
+// =============================================================
+
+model SalesPartner {
+  id          String   @id @default(uuid())
+  orgId       String
+  name        String
+  legalName   String?
+  partnerType String   @default("individual") // individual | agency | company
+  country     String?
+  city        String?
+  email       String?
+  phone       String?
+  website     String?
+  status      String   @default("active") // active | pending | suspended | terminated
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  members      PartnerMember[]
+  agreements   PartnerAgreement[]
+  leads        PartnerLead[]
+  commissions  PartnerCommission[]
+  payouts      PartnerPayout[]
+
+  @@index([orgId])
+  @@index([status])
+  @@index([country])
+  @@index([partnerType])
+}
+
+model PartnerMember {
+  id         String   @id @default(uuid())
+  partnerId  String
+  userId     String   @unique
+  memberRole String   @default("owner") // owner | manager | salesperson | setter
+  status     String   @default("active") // active | inactive
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  partner           SalesPartner     @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedLeads     PartnerLead[]    @relation("PartnerLeadOwner")
+  scheduledMeetings PartnerMeeting[] @relation("PartnerMeetingScheduler")
+
+  @@unique([partnerId, userId])
+  @@index([partnerId])
+  @@index([status])
+}
+
+model PartnerAgreement {
+  id                    String    @id @default(uuid())
+  partnerId             String
+  agreementName         String
+  compensationType      String    @default("commission_only") // commission_only | fixed | hybrid
+  leadGenerationPercent Decimal?  @db.Decimal(7, 2)
+  meetingBookingPercent Decimal?  @db.Decimal(7, 2)
+  closingPercent        Decimal?  @db.Decimal(7, 2)
+  recurringPercent      Decimal?  @db.Decimal(7, 2)
+  fixedAmount           Decimal?  @db.Decimal(12, 2)
+  currency              String    @default("USD")
+  commissionBasis       String    @default("first_payment") // first_payment | every_payment | first_n_payments
+  commissionDuration    Int?
+  paymentCondition      String    @default("payment_received")
+  effectiveFrom         DateTime
+  effectiveTo           DateTime?
+  status                String    @default("draft") // draft | active | expired | cancelled
+  agreementDocumentUrl  String?
+  notes                 String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  partner SalesPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId])
+  @@index([status])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+model PartnerLead {
+  id                    String    @id @default(uuid())
+  partnerId             String
+  assignedMemberId      String?
+  companyName           String
+  contactName           String?
+  email                 String?
+  phone                 String?
+  website               String?
+  country               String?
+  city                  String?
+  industry              String?
+  source                String?
+  status                String    @default("new")
+  estimatedMonthlyValue Decimal?  @db.Decimal(12, 2)
+  currency              String    @default("USD")
+  notes                 String?   @db.Text
+  convertedOrgId        String?
+  convertedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  partner        SalesPartner        @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  assignedMember PartnerMember?      @relation("PartnerLeadOwner", fields: [assignedMemberId], references: [id], onDelete: SetNull)
+  convertedOrg   Organization?       @relation(fields: [convertedOrgId], references: [id], onDelete: SetNull)
+  meetings       PartnerMeeting[]
+  commissions    PartnerCommission[]
+
+  @@index([partnerId])
+  @@index([assignedMemberId])
+  @@index([status])
+  @@index([country])
+  @@index([email])
+  @@index([convertedOrgId])
+}
+
+model PartnerMeeting {
+  id                  String   @id @default(uuid())
+  partnerLeadId       String
+  scheduledByMemberId String?
+  meetingDate         DateTime
+  durationMinutes     Int?
+  meetingLink         String?
+  meetingType         String   @default("demo") // demo | discovery | follow_up
+  status              String   @default("scheduled")
+  hostName            String?
+  hostEmail           String?
+  notes               String?  @db.Text
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  lead      PartnerLead    @relation(fields: [partnerLeadId], references: [id], onDelete: Cascade)
+  scheduler PartnerMember? @relation("PartnerMeetingScheduler", fields: [scheduledByMemberId], references: [id], onDelete: SetNull)
+
+  @@index([partnerLeadId])
+  @@index([scheduledByMemberId])
+  @@index([meetingDate])
+  @@index([status])
+}
+
+model PartnerCommission {
+  id                    String    @id @default(uuid())
+  partnerId             String
+  partnerLeadId         String?
+  subscriptionPaymentId String?   @unique
+  payoutId              String?
+  commissionType        String    @default("closing") // lead_generation | meeting_booking | closing | recurring
+  calculationType       String    @default("percentage") // percentage | fixed
+  baseAmount            Decimal   @db.Decimal(12, 2)
+  rate                  Decimal?  @db.Decimal(7, 2)
+  amount                Decimal   @db.Decimal(12, 2)
+  currency              String    @default("USD")
+  status                String    @default("pending") // pending | approved | payable | paid | rejected
+  eligibleAt            DateTime?
+  approvedAt            DateTime?
+  paidAt                DateTime?
+  notes                 String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  partner             SalesPartner         @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  lead                PartnerLead?         @relation(fields: [partnerLeadId], references: [id], onDelete: SetNull)
+  subscriptionPayment SubscriptionPayment? @relation(fields: [subscriptionPaymentId], references: [id], onDelete: SetNull)
+  payout              PartnerPayout?       @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  @@index([partnerId])
+  @@index([partnerLeadId])
+  @@index([status])
+  @@index([eligibleAt])
+  @@index([payoutId])
+}
+
+model PartnerPayout {
+  id               String    @id @default(uuid())
+  partnerId        String
+  amount           Decimal   @db.Decimal(12, 2)
+  currency         String    @default("USD")
+  status           String    @default("pending") // pending | approved | processing | paid | failed | cancelled
+  paymentMethod    String?
+  paymentReference String?
+  requestedAt      DateTime  @default(now())
+  approvedAt       DateTime?
+  paidAt           DateTime?
+  notes            String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  partner     SalesPartner        @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  commissions PartnerCommission[]
+
+  @@index([partnerId])
+  @@index([status])
+  @@index([requestedAt])
 }

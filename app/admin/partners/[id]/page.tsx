@@ -1,7 +1,7 @@
 
 import Link from "next/link"
 import { notFound, redirect } from "next/navigation"
-
+import { Pencil } from "lucide-react"
 import {
   ArrowLeft,
   Building2,
@@ -685,6 +685,14 @@ export default async function PartnerDetailPage({
           Last updated: {formatDate(partner.updatedAt)}
         </div>
 
+
+           <Link
+            href={`/admin/partners/${partner.id}/edit`}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+              >
+             <Pencil size={15} />
+            Edit Partner
+            </Link>
         <Link
           href="/admin/partners/list"
           className="inline-flex items-center gap-2 text-sm font-medium text-blue-600 hover:text-blue-700"

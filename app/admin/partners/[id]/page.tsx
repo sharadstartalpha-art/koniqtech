@@ -178,6 +178,12 @@ export default async function PartnerDetailPage({
     Manage Partner Leads
   </Link>
 
+<Link
+  href={`/admin/partners/${partner.id}/members`}
+  className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+>
+  Manage Team
+</Link>
  
 </div>
 
@@ -707,6 +713,8 @@ export default async function PartnerDetailPage({
 >
   Manage Partner Leads
 </Link>
+
+
 
            <Link
             href={`/admin/partners/${partner.id}/edit`}

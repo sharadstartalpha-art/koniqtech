@@ -178,12 +178,7 @@ export default async function PartnerDetailPage({
     Manage Partner Leads
   </Link>
 
-  <Link
-    href="/admin/partners/list"
-    className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-  >
-    ← Partners
-  </Link>
+ 
 </div>
 
         <div className="flex items-center gap-2">

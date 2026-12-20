@@ -685,6 +685,12 @@ export default async function PartnerDetailPage({
           Last updated: {formatDate(partner.updatedAt)}
         </div>
 
+<Link
+  href={`/admin/partners/${partner.id}/leads`}
+  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+>
+  Manage Partner Leads
+</Link>
 
            <Link
             href={`/admin/partners/${partner.id}/edit`}

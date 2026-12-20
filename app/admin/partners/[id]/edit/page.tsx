@@ -1,5 +1,5 @@
 
-"use server"
+
 
 import Link from "next/link"
 import { redirect, notFound } from "next/navigation"
@@ -16,7 +16,11 @@ async function updatePartner(
   id: string,
   formData: FormData
 ) {
+  "use server"
+
   const session = await auth()
+
+ 
 
   if (!session?.user) {
     redirect("/login")

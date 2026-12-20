@@ -146,67 +146,68 @@ export default async function PartnerDetailPage({
     <div className="space-y-6">
 
       {/* HEADER */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      
+{/* HEADER */}
+<div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
 
+  {/* LEFT: PAGE TITLE */}
+  <div className="min-w-0">
+    <Link
+      href="/admin/partners/list"
+      className="mb-3 inline-flex items-center gap-2 text-sm text-slate-500 hover:text-blue-600"
+    >
+      <ArrowLeft size={15} />
+      Back to All Partners
+    </Link>
 
+    <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+      Partner Profile
+    </h1>
 
+    <p className="mt-1 text-sm text-slate-500">
+      View partner information, agreements, sales activity and
+      commission details.
+    </p>
+  </div>
 
-        <div>
-          <Link
-            href="/admin/partners/list"
-            className="mb-3 inline-flex items-center gap-2 text-sm text-slate-500 hover:text-blue-600"
-          >
-            <ArrowLeft size={15} />
-            Back to All Partners
-          </Link>
+  {/* RIGHT: ALL ACTIONS IN ONE LINE */}
+  <div className="flex shrink-0 flex-wrap items-center gap-2">
 
-          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-            Partner Profile
-          </h1>
+    <Link
+      href={`/admin/partners/${partner.id}/leads`}
+      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700"
+    >
+      Manage Partner Leads
+    </Link>
 
-          <p className="mt-1 text-sm text-slate-500">
-            View partner information, agreements, sales activity and
-            commission details.
-          </p>
-        </div>
+    <Link
+      href={`/admin/partners/${partner.id}/members`}
+      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+    >
+      Manage Team
+    </Link>
 
-<div className="flex flex-wrap items-center gap-3">
-  <Link
-    href={`/admin/partners/${partner.id}/leads`}
-    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-  >
-    Manage Partner Leads
-  </Link>
+    <Link
+      href={`/admin/partners/${partner.id}/invitations`}
+      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+    >
+      Manage Invitations
+    </Link>
 
-<Link
-  href={`/admin/partners/${partner.id}/members`}
-  className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
->
-  Manage Team
-</Link>
- 
- 
+    <StatusBadge status={partner.status} />
+
+    <Link
+      href="/admin/partners/list"
+      className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+    >
+      <ArrowLeft size={15} />
+      Partners
+    </Link>
+
+  </div>
+
 </div>
 
-        <div className="flex items-center gap-2">
-          <StatusBadge status={partner.status} />
-
-<Link
-  href={`/admin/partners/${partner.id}/invitations`}
-  className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
->
-  Manage Invitations
-</Link>
-          <Link
-            href="/admin/partners/list"
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft size={15} />
-            Partners
-          </Link>
-        </div>
-
-      </div>
 
       {/* PROFILE CARD */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">

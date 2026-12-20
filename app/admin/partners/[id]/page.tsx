@@ -148,21 +148,7 @@ export default async function PartnerDetailPage({
       {/* HEADER */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
 
-<div className="flex flex-wrap items-center gap-3">
-  <Link
-    href={`/admin/partners/${partner.id}/leads`}
-    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-  >
-    Manage Partner Leads
-  </Link>
 
-  <Link
-    href="/admin/partners/list"
-    className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-  >
-    ← Partners
-  </Link>
-</div>
 
 
         <div>
@@ -183,6 +169,22 @@ export default async function PartnerDetailPage({
             commission details.
           </p>
         </div>
+
+<div className="flex flex-wrap items-center gap-3">
+  <Link
+    href={`/admin/partners/${partner.id}/leads`}
+    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+  >
+    Manage Partner Leads
+  </Link>
+
+  <Link
+    href="/admin/partners/list"
+    className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+  >
+    ← Partners
+  </Link>
+</div>
 
         <div className="flex items-center gap-2">
           <StatusBadge status={partner.status} />

@@ -185,6 +185,12 @@ export default async function PartnerDetailPage({
   Manage Team
 </Link>
  
+ <Link
+  href={`/admin/partners/${partner.id}/invitations`}
+  className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+>
+  Manage Invitations
+</Link>
 </div>
 
         <div className="flex items-center gap-2">

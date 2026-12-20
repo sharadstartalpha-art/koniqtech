@@ -6691,11 +6691,37 @@ model SalesPartner {
   leads        PartnerLead[]
   commissions  PartnerCommission[]
   payouts      PartnerPayout[]
+  invitations  PartnerInvitation[]
 
   @@index([orgId])
   @@index([status])
   @@index([country])
   @@index([partnerType])
+}
+
+model PartnerInvitation {
+  id         String @id @default(uuid())
+  partnerId  String
+  email      String
+  memberRole String @default("salesperson")
+
+  // Store only the SHA-256 hash of the invitation token.
+  tokenHash String @unique
+
+  status     String    @default("pending")
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  revokedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  partner SalesPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId])
+  @@index([email])
+  @@index([status])
+  @@index([expiresAt])
 }
 
 model PartnerMember {

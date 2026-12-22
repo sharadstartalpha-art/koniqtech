@@ -1,760 +1,223 @@
+
 "use client"
 
 import Link from "next/link"
+import { useEffect, useRef, useState } from "react"
+import { getSession, signOut } from "next-auth/react"
 
 import {
-    useEffect,
-    useRef,
-    useState
-} from "react"
-
-import {
-    getSession,
-    signOut
-} from "next-auth/react"
-
-import {
-    useRouter
-} from "next/navigation"
-
-import clsx from "clsx"
-
-import {
-
-    User,
-
-    CheckSquare,
-
-    Bell,
-
-    Settings,
-
-    LogOut,
-
-    ChevronDown,
-
-    Loader2,
-
-    Shield,
-
-    Crown,
-
-    Briefcase,
-
-    Wrench,
-
-    UserCog
-
+  User,
+  Settings,
+  Shield,
+  Activity,
+  Moon,
+  Sun,
+  LogOut,
+  Loader2,
+  LayoutDashboard,
 } from "lucide-react"
 
-export interface DropdownUser{
-
-    id?:string
-
-    name?:string
-
-    email?:string
-
-    image?:string
-
-    role?:string
-
+interface UserData {
+  name?: string
+  email?: string
+  image?: string
+  role?: string
 }
 
-interface Props {
-    open: boolean
-    setOpen: (open: boolean) => void
-    user?: DropdownUser
-    basePath?: string
-    adminMode?: boolean
-}
-
-const ROLE_LABELS:Record<string,string>={
-
-    super_admin:"Super Admin",
-
-    owner:"Owner",
-
-    manager:"Manager",
-
-    sales:"Sales",
-
-    technician:"Technician",
-
-    accountant:"Accountant",
-
-    support:"Support",
-
-    data_entry:"Data Entry"
-
-}
-
-function RoleIcon({
-
-    role
-
-}:{
-
-    role?:string
-
-}){
-
-    switch(role){
-
-        case "super_admin":
-
-            return <Crown size={14}/>
-
-        case "owner":
-
-            return <Shield size={14}/>
-
-        case "manager":
-
-            return <UserCog size={14}/>
-
-        case "technician":
-
-            return <Wrench size={14}/>
-
-        case "sales":
-
-            return <Briefcase size={14}/>
-
-        default:
-
-            return <User size={14}/>
-
-    }
-
+interface UserDropdownProps {
+  open: boolean
+  setOpen: (value: boolean) => void
+  user?: UserData
+  basePath?: string
+  adminMode?: boolean
 }
 
 export default function UserDropdown({
-    open,
-    setOpen,
-    user: userProp,
-    basePath = "",
-    adminMode = false,
-}: Props) {
+  open,
+  setOpen,
+  user: initialUser,
+  basePath = "/admin",
+  adminMode = true,
+}: UserDropdownProps) {
+  const ref = useRef<HTMLDivElement>(null)
 
-    const router=
+  const [loading, setLoading] = useState(false)
+  const [theme, setTheme] = useState<"light" | "dark">("light")
+  const [user, setUser] = useState<UserData>(initialUser ?? {})
 
-    useRouter()
+  useEffect(() => {
+    async function loadUser() {
+      if (initialUser) {
+        setUser(initialUser)
+        return
+      }
 
-    const ref=
+      setLoading(true)
 
-    useRef<HTMLDivElement>(null)
+      try {
+        const session = await getSession()
 
-    const [
-
-        loading,
-
-        setLoading
-
-    ]=
-
-    useState(false)
-
-    const [
-
-        user,
-
-        setUser
-
-    ]=
-
-    useState<DropdownUser>(
-
-        userProp ?? {}
-
-    )
-        useEffect(()=>{
-
-        async function loadUser(){
-
-            if(userProp){
-
-                setUser(userProp)
-
-                return
-
-            }
-
-            setLoading(true)
-
-            try{
-
-                const session=
-
-                await getSession()
-
-                if(session?.user){
-
-                    setUser({
-
-                        id:(session.user as any).id,
-
-                        name:(session.user as any).name,
-
-                        email:session.user.email ?? "",
-
-                        image:(session.user as any).image,
-
-                        role:(session.user as any).role
-
-                    })
-
-                }
-
-            }finally{
-
-                setLoading(false)
-
-            }
-
+        if (session?.user) {
+          setUser({
+            name: session.user.name ?? "",
+            email: session.user.email ?? "",
+            image: (session.user as any).image,
+            role: (session.user as any).partnerRole ??
+              (session.user as any).role,
+          })
         }
+      } finally {
+        setLoading(false)
+      }
+    }
 
-        loadUser()
+    loadUser()
+  }, [initialUser])
 
-    },[userProp])
+  useEffect(() => {
+    if (document.documentElement.classList.contains("dark")) {
+      setTheme("dark")
+    }
+  }, [])
 
-
-
-    useEffect(()=>{
-
-        function outside(
-
-            e:MouseEvent
-
-        ){
-
-            if(
-
-                ref.current &&
-
-                !ref.current.contains(
-
-                    e.target as Node
-
-                )
-
-            ){
-
-                setOpen(false)
-
-            }
-
-        }
-
-        document.addEventListener(
-
-            "mousedown",
-
-            outside
-
-        )
-
-        return()=>{
-
-            document.removeEventListener(
-
-                "mousedown",
-
-                outside
-
-            )
-
-        }
-
-    },[setOpen])
-
-
-
-    useEffect(()=>{
-
-        function escape(
-
-            e:KeyboardEvent
-
-        ){
-
-            if(
-
-                e.key==="Escape"
-
-            ){
-
-                setOpen(false)
-
-            }
-
-        }
-
-        window.addEventListener(
-
-            "keydown",
-
-            escape
-
-        )
-
-        return()=>{
-
-            window.removeEventListener(
-
-                "keydown",
-
-                escape
-
-            )
-
-        }
-
-    },[setOpen])
-
-
-
-    async function logout(){
-
+  useEffect(() => {
+    function outside(e: MouseEvent) {
+      if (
+        ref.current &&
+        !ref.current.contains(e.target as Node)
+      ) {
         setOpen(false)
-
-        await signOut({
-
-            redirect:false
-
-        })
-
-        router.replace("/login")
-
-        router.refresh()
-
+      }
     }
 
+    document.addEventListener("mousedown", outside)
 
-
-    function initials(){
-
-        if(user.name){
-
-            return user.name
-
-                .split(" ")
-
-                .map(x=>x[0])
-
-                .join("")
-
-                .substring(0,2)
-
-                .toUpperCase()
-
-        }
-
-        return "U"
-
+    return () => {
+      document.removeEventListener("mousedown", outside)
     }
+  }, [setOpen])
 
+  async function logout() {
+    setLoading(true)
 
+    await signOut({
+      redirect: false,
+    })
 
-    if(!open){
+    window.location.href = "/login"
+  }
 
-        return null
+  function toggleTheme() {
+    const html = document.documentElement
 
+    if (html.classList.contains("dark")) {
+      html.classList.remove("dark")
+      localStorage.setItem("theme", "light")
+      setTheme("light")
+    } else {
+      html.classList.add("dark")
+      localStorage.setItem("theme", "dark")
+      setTheme("dark")
     }
-
-    return(
-
-        <div
-
-            ref={ref}
-
-            className="
-            absolute
-            right-0
-            top-14
-            w-[320px]
-            overflow-hidden
-            rounded-2xl
-            border
-            border-slate-200
-            bg-white
-            shadow-2xl
-            z-[200]
-            dark:bg-slate-900
-            dark:border-slate-800
-            "
-        >
-                    {
-
-                loading
-
-                ?
-
-                (
-
-                    <div
-                        className="
-                        flex
-                        items-center
-                        justify-center
-                        py-12
-                        "
-                    >
-
-                        <Loader2
-                            size={28}
-                            className="animate-spin text-orange-600"
-                        />
-
-                    </div>
-
-                )
-
-                :
-
-                (
-
-                    <>
-
-                        {/* -------------------------------------------------- */}
-                        {/* User Header */}
-                        {/* -------------------------------------------------- */}
-
-                        <div
-                            className="
-                            border-b
-                            border-slate-200
-                            p-6
-                            dark:border-slate-800
-                            "
-                        >
-
-                            <div
-                                className="
-                                flex
-                                items-center
-                                gap-4
-                                "
-                            >
-
-                                {
-
-                                    user.image
-
-                                    ?
-
-                                    (
-
-                                        <img
-
-                                            src={user.image}
-
-                                            alt={user.name ?? "User"}
-
-                                            className="
-                                            h-14
-                                            w-14
-                                            rounded-full
-                                            object-cover
-                                            border
-                                            border-slate-200
-                                            "
-
-                                        />
-
-                                    )
-
-                                    :
-
-                                    (
-
-                                        <div
-                                            className="
-                                            flex
-                                            h-14
-                                            w-14
-                                            items-center
-                                            justify-center
-                                            rounded-full
-                                            bg-orange-600
-                                            text-lg
-                                            font-bold
-                                            text-white
-                                            "
-                                        >
-
-                                            {initials()}
-
-                                        </div>
-
-                                    )
-
-                                }
-
-                                <div
-                                    className="
-                                    min-w-0
-                                    flex-1
-                                    "
-                                >
-
-                                    <h3
-                                        className="
-                                        truncate
-                                        text-lg
-                                        font-semibold
-                                        text-slate-900
-                                        dark:text-white
-                                        "
-                                    >
-
-                                        {user.name ?? "User"}
-
-                                    </h3>
-
-                                    <p
-                                        className="
-                                        truncate
-                                        text-sm
-                                        text-slate-500
-                                        "
-                                    >
-
-                                        {user.email}
-
-                                    </p>
-
-                                    <div
-                                        className="
-                                        mt-3
-                                        inline-flex
-                                        items-center
-                                        gap-2
-                                        rounded-full
-                                        bg-orange-100
-                                        px-3
-                                        py-1
-                                        text-xs
-                                        font-semibold
-                                        text-orange-700
-                                        dark:bg-orange-950
-                                        dark:text-orange-300
-                                        "
-                                    >
-
-                                        <RoleIcon
-                                            role={user.role}
-                                        />
-
-                                        {
-
-                                            ROLE_LABELS[
-                                                user.role ?? ""
-                                            ]
-
-                                            ??
-
-                                            "User"
-
-                                        }
-
-                                    </div>
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
-                        {/* -------------------------------------------------- */}
-                        {/* Menu */}
-                        {/* -------------------------------------------------- */}
-
-                        <div
-                            className="
-                            py-2
-                            "
-                        ></div>
-                                                    <Link
-
-                                href={`${basePath}/profile`}
-
-                                onClick={()=>setOpen(false)}
-
-                                className="
-                                flex
-                                items-center
-                                gap-3
-                                px-6
-                                py-3
-                                transition
-                                hover:bg-slate-50
-                                dark:hover:bg-slate-800
-                                "
-
-                            >
-
-                                <User
-                                    size={18}
-                                />
-
-                                <span
-                                    className="flex-1"
-                                >
-
-                                    Profile
-
-                                </span>
-
-                            </Link>
-
-
-
-                            {!adminMode && (
-    <Link
-        href={`${basePath}/tasks`}
-        onClick={() => setOpen(false)}
-        className="
-        flex
-        items-center
-        gap-3
-        px-6
-        py-3
-        transition
-        hover:bg-slate-50
-        dark:hover:bg-slate-800
-        "
+  }
+
+  if (!open) return null
+
+  const links = adminMode
+    ? [
+        { label: "My Profile", href: `${basePath}/profile`, icon: User },
+        { label: "My Account", href: `${basePath}/account`, icon: Settings },
+        { label: "Security", href: `${basePath}/security`, icon: Shield },
+        { label: "Activity Logs", href: `${basePath}/activity`, icon: Activity },
+        { label: "Settings", href: `${basePath}/settings`, icon: Settings },
+      ]
+    : [
+        { label: "Dashboard", href: `${basePath}/dashboard`, icon: LayoutDashboard },
+        { label: "My Profile", href: `${basePath}/profile`, icon: User },
+        { label: "My Account", href: `${basePath}/account`, icon: Settings },
+        { label: "Security", href: `${basePath}/security`, icon: Shield },
+      ]
+
+  return (
+    <div
+      ref={ref}
+      className="
+        absolute right-0 top-14 z-50 w-[320px]
+        overflow-hidden rounded-3xl border
+        bg-white shadow-2xl
+        dark:border-slate-700 dark:bg-slate-900
+      "
     >
-        <CheckSquare size={18} />
+      <div className="border-b p-6 dark:border-slate-700">
+        {loading ? (
+          <div className="flex justify-center py-6">
+            <Loader2 size={24} className="animate-spin" />
+          </div>
+        ) : (
+          <div className="flex items-center gap-4">
+            {user.image ? (
+              <img
+                src={user.image}
+                alt={user.name ?? "User"}
+                className="h-14 w-14 rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-orange-600 text-lg font-bold text-white">
+                {user.name?.charAt(0).toUpperCase() || "P"}
+              </div>
+            )}
 
-        <span className="flex-1">
-            My Tasks
-        </span>
-    </Link>
-)}
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-lg font-semibold">
+                {user.name || "User"}
+              </h3>
 
+              <p className="truncate text-sm text-slate-500">
+                {user.email}
+              </p>
 
+              <span className="mt-2 inline-flex rounded-full bg-orange-100 px-2 py-1 text-xs font-medium text-orange-700">
+                {user.role || (adminMode ? "Admin" : "Partner")}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
 
-                            <Link
+      <div className="py-2">
+        {links.map(({ label, href, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-3 px-6 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <Icon size={18} />
+            <span>{label}</span>
+          </Link>
+        ))}
+      </div>
 
-                                href={`${basePath}/notifications`}
+      <div className="border-t dark:border-slate-700">
+        <button
+          onClick={toggleTheme}
+          className="flex w-full items-center gap-3 px-6 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+        </button>
+      </div>
 
-                                onClick={()=>setOpen(false)}
-
-                                className="
-                                flex
-                                items-center
-                                gap-3
-                                px-6
-                                py-3
-                                transition
-                                hover:bg-slate-50
-                                dark:hover:bg-slate-800
-                                "
-
-                            >
-
-                                <Bell
-                                    size={18}
-                                />
-
-                                <span
-                                    className="flex-1"
-                                >
-
-                                    Notifications
-
-                                </span>
-
-                            </Link>
-
-
-
-                            <Link
-
-                                href={`${basePath}/settings`}
-
-                                onClick={()=>setOpen(false)}
-
-                                className="
-                                flex
-                                items-center
-                                gap-3
-                                px-6
-                                py-3
-                                transition
-                                hover:bg-slate-50
-                                dark:hover:bg-slate-800
-                                "
-
-                            >
-
-                                <Settings
-                                    size={18}
-                                />
-
-                                <span
-                                    className="flex-1"
-                                >
-
-                                    Settings
-
-                                </span>
-
-                            </Link>
-
-                        
-
-                        <div
-                            className="
-                            border-t
-                            border-slate-200
-                            dark:border-slate-800
-                            "
-                        >
-                                                    <button
-
-                                onClick={logout}
-
-                                className="
-                                flex
-                                w-full
-                                items-center
-                                gap-3
-                                px-6
-                                py-4
-                                text-red-600
-                                transition
-                                hover:bg-red-50
-                                dark:hover:bg-red-950/40
-                                "
-
-                            >
-
-                                <LogOut
-                                    size={18}
-                                />
-
-                                <span
-                                    className="flex-1 text-left"
-                                >
-
-                                    Logout
-
-                                </span>
-
-                            </button>
-
-                        </div>
-
-                    </>
-
-                )
-
-            }
-
-        </div>
-
-    )
-
+      <div className="border-t dark:border-slate-700">
+        <button
+          onClick={logout}
+          disabled={loading}
+          className="flex w-full items-center gap-3 px-6 py-4 text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+        >
+          <LogOut size={18} />
+          <span>Logout</span>
+        </button>
+      </div>
+    </div>
+  )
 }

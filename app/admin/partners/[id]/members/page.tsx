@@ -385,10 +385,10 @@ export default async function PartnerMembersPage({
                   <tr key={member.id} className="hover:bg-gray-50">
                     <td className="px-5 py-4">
                       <p className="font-semibold text-gray-900">
-                        {member.user.name || "Unnamed User"}
+                       {member.user?.name || "Unnamed User"}
                       </p>
                       <p className="mt-1 text-xs text-gray-500">
-                        {member.user.email}
+                        {member.user?.email || "No email linked"}
                       </p>
                     </td>
 

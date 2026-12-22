@@ -371,10 +371,10 @@ export default async function PartnerLeadsPage({
               >
                 <option value="">Not assigned</option>
                 {partner.members.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.user.name || member.user.email}
-                  </option>
-                ))}
+  <option key={member.id} value={member.id}>
+    {member.user?.name || member.user?.email || "Unnamed member"}
+  </option>
+))}
               </select>
             </div>
 
@@ -502,10 +502,10 @@ export default async function PartnerLeadsPage({
                     </td>
 
                     <td className="px-5 py-4 text-gray-600">
-                      {lead.assignedMember?.user.name ||
-                        lead.assignedMember?.user.email ||
-                        "Unassigned"}
-                    </td>
+  {lead.assignedMember?.user?.name ||
+    lead.assignedMember?.user?.email ||
+    "Unassigned"}
+</td>
 
                     <td className="px-5 py-4">
                       <span

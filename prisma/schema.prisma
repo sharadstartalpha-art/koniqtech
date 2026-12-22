@@ -6725,17 +6725,27 @@ model PartnerInvitation {
 }
 
 model PartnerMember {
-  id         String   @id @default(uuid())
-  partnerId  String
-  userId     String   @unique
-  memberRole String   @default("owner") // owner | manager | salesperson | setter
-  status     String   @default("active") // active | inactive
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id               String  @id @default(uuid())
+  partnerId        String
+  userId           String? @unique
+  partnerAccountId String? @unique
 
-  partner           SalesPartner     @relation(fields: [partnerId], references: [id], onDelete: Cascade)
-  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  assignedLeads     PartnerLead[]    @relation("PartnerLeadOwner")
+  memberRole String @default("owner")
+  status     String @default("active")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  partner SalesPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  // Existing KoniqTech customer/internal user relationship.
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // New independent external partner account relationship.
+  partnerAccount PartnerAccount? @relation(fields: [partnerAccountId], references: [id], onDelete: Cascade)
+
+  assignedLeads PartnerLead[] @relation("PartnerLeadOwner")
+
   scheduledMeetings PartnerMeeting[] @relation("PartnerMeetingScheduler")
 
   @@unique([partnerId, userId])
@@ -6885,4 +6895,21 @@ model PartnerPayout {
   @@index([partnerId])
   @@index([status])
   @@index([requestedAt])
+}
+
+model PartnerAccount {
+  id              String    @id @default(uuid())
+  name            String
+  email           String    @unique
+  passwordHash    String
+  phone           String?
+  status          String    @default("active")
+  emailVerifiedAt DateTime?
+  lastLogin       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  membership PartnerMember?
+
+  @@index([status])
 }

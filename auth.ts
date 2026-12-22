@@ -1,3 +1,4 @@
+
 import NextAuth from "next-auth"
 import Credentials from "next-auth/providers/credentials"
 import bcrypt from "bcryptjs"
@@ -26,161 +27,184 @@ export const {
       },
 
       async authorize(credentials) {
-        if (
-          !credentials?.email ||
-          !credentials?.password
-        ) {
+        if (!credentials?.email || !credentials?.password) {
           return null
         }
 
-        const email = String(
-          credentials.email
-        )
+        const email = String(credentials.email)
           .trim()
           .toLowerCase()
 
-        const password = String(
-          credentials.password
-        )
+        const password = String(credentials.password)
 
-        const user =
-          await prisma.user.findUnique({
-            where: {
-              email,
+        /*
+        ==================================================
+        1. INTERNAL KONIQTECH USER AUTHENTICATION
+        ==================================================
+        */
+
+        const user = await prisma.user.findUnique({
+          where: { email },
+
+          include: {
+            organization: {
+              include: {
+                subscriptions: true,
+              },
             },
 
+            organizationRole: {
+              include: {
+                permissions: true,
+              },
+            },
+
+            employee: {
+              include: {
+                role: true,
+              },
+            },
+          },
+        })
+
+        if (user) {
+          const validPassword = await bcrypt.compare(
+            password,
+            user.passwordHash
+          )
+
+          if (!validPassword) {
+            return null
+          }
+
+          if (
+            String(user.status).trim().toLowerCase() !== "active"
+          ) {
+            return null
+          }
+
+          const subscriptionPlan =
+            user.organization.subscriptions &&
+            user.organization.subscriptions.status === "active"
+              ? user.organization.subscriptions.plan
+              : user.organization.plan
+
+          return {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+
+            role: user.role,
+            orgId: user.orgId,
+            status: user.status,
+
+            organizationRole: user.organizationRole?.name ?? null,
+
+            employeeRole: user.employee?.role?.name ?? null,
+            employeeId: user.employee?.id ?? null,
+
+            isInternalEmployee: Boolean(user.employee),
+
+            subscriptionPlan,
+            industry: user.organization.industry,
+
+            accountType: "internal" as const,
+
+            partnerAccountId: null,
+            partnerId: null,
+            partnerMemberId: null,
+            partnerRole: null,
+          }
+        }
+
+        /*
+        ==================================================
+        2. INDEPENDENT PARTNER ACCOUNT AUTHENTICATION
+        ==================================================
+        */
+
+        const partnerAccount =
+          await prisma.partnerAccount.findUnique({
+            where: { email },
+
             include: {
-              organization: {
+              membership: {
                 include: {
-                  subscriptions: true,
-                },
-              },
-
-              organizationRole: {
-                include: {
-                  permissions: true,
-                },
-              },
-
-              employee: {
-                include: {
-                  role: true,
+                  partner: {
+                    select: {
+                      id: true,
+                      name: true,
+                      status: true,
+                    },
+                  },
                 },
               },
             },
           })
 
-        /*
-        --------------------------------------------------
-        USER NOT FOUND
-        --------------------------------------------------
-        */
-
-        if (!user) {
+        if (!partnerAccount) {
           return null
         }
 
-        /*
-        --------------------------------------------------
-        PASSWORD CHECK
-        --------------------------------------------------
-        */
+        const validPartnerPassword = await bcrypt.compare(
+          password,
+          partnerAccount.passwordHash
+        )
 
-        const validPassword =
-          await bcrypt.compare(
-            password,
-            user.passwordHash
-          )
-
-        if (!validPassword) {
+        if (!validPartnerPassword) {
           return null
         }
-
-        /*
-        --------------------------------------------------
-        INACTIVE USER CHECK
-        --------------------------------------------------
-
-        This is the important part.
-
-        An inactive user MUST NOT receive
-        an authenticated session.
-        --------------------------------------------------
-        */
 
         if (
-          String(user.status)
-            .trim()
-            .toLowerCase() !== "active"
+          partnerAccount.status.trim().toLowerCase() !== "active"
+        ) {
+          return null
+        }
+
+        const membership = partnerAccount.membership
+
+        if (
+          !membership ||
+          membership.status.trim().toLowerCase() !== "active" ||
+          membership.partner.status.trim().toLowerCase() !== "active"
         ) {
           return null
         }
 
         /*
-        --------------------------------------------------
-        INTERNAL EMPLOYEE CHECK
-        --------------------------------------------------
-
-        Employee records belong to the internal
-        KoniqTech platform.
-
-        Customer CRM users use organizationRole.
-        --------------------------------------------------
-        */
-
-        const isInternalEmployee =
-          Boolean(user.employee)
-
-        /*
-        --------------------------------------------------
-        SUBSCRIPTION PLAN
-        --------------------------------------------------
-        */
-
-        const subscriptionPlan =
-          user.organization.subscriptions &&
-          user.organization.subscriptions.status ===
-            "active"
-            ? user.organization.subscriptions.plan
-            : user.organization.plan
-
-        /*
-        --------------------------------------------------
-        RETURN AUTH USER
-        --------------------------------------------------
+        ==================================================
+        3. RETURN PARTNER AUTHENTICATED ACCOUNT
+        ==================================================
         */
 
         return {
-          id: user.id,
+          id: partnerAccount.id,
+          email: partnerAccount.email,
+          name: partnerAccount.name,
 
-          email: user.email,
+          // Partner accounts are not platform administrators.
+          role: "user" as const,
 
-          name: user.name,
+          // Partner accounts do not belong to a customer organization.
+          orgId: "",
 
-          role: user.role,
+          status: partnerAccount.status,
 
-          orgId: user.orgId,
+          organizationRole: null,
+          employeeRole: null,
+          employeeId: null,
 
-          status: user.status,
+          isInternalEmployee: false,
 
-          organizationRole:
-            user.organizationRole?.name ??
-            null,
+          subscriptionPlan: null,
+          industry: null,
 
-          employeeRole:
-            user.employee?.role?.name ??
-            null,
+          accountType: "partner" as const,
 
-          employeeId:
-            user.employee?.id ??
-            null,
-
-          isInternalEmployee,
-
-          subscriptionPlan,
-
-          industry:
-            user.organization.industry,
+          partnerAccountId: partnerAccount.id,
+          partnerId: membership.partnerId,
+          partnerMemberId: membership.id,
+          partnerRole: membership.memberRole,
         }
       },
     }),
@@ -188,98 +212,85 @@ export const {
 
   callbacks: {
     /*
-    --------------------------------------------------
+    ==================================================
     JWT CALLBACK
-    --------------------------------------------------
+    ==================================================
     */
 
-    async jwt({
-      token,
-      user,
-    }) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id
 
         token.role = user.role
-
         token.orgId = user.orgId
-
         token.status = user.status
 
-        token.organizationRole =
-          user.organizationRole
+        token.organizationRole = user.organizationRole
+        token.employeeRole = user.employeeRole
+        token.employeeId = user.employeeId
 
-        token.employeeRole =
-          user.employeeRole
+        token.isInternalEmployee = user.isInternalEmployee
 
-        token.employeeId =
-          user.employeeId
+        token.subscriptionPlan = user.subscriptionPlan
+        token.industry = user.industry
 
-        token.isInternalEmployee =
-          user.isInternalEmployee
+        token.accountType = user.accountType
 
-        token.subscriptionPlan =
-          user.subscriptionPlan
-
-        token.industry =
-          user.industry
+        token.partnerAccountId = user.partnerAccountId
+        token.partnerId = user.partnerId
+        token.partnerMemberId = user.partnerMemberId
+        token.partnerRole = user.partnerRole
       }
 
       return token
     },
 
     /*
-    --------------------------------------------------
+    ==================================================
     SESSION CALLBACK
-    --------------------------------------------------
+    ==================================================
     */
 
-    async session({
-      session,
-      token,
-    }) {
+    async session({ session, token }) {
       if (session.user) {
-        session.user.id =
-          token.id as string
+        session.user.id = token.id as string
 
-        session.user.role =
-          token.role as "super_admin" | "user"
-
-        session.user.orgId =
-          token.orgId as string
-
-        session.user.status =
-          String(
-            token.status ?? "inactive"
-          )
+        session.user.role = token.role as any
+        session.user.orgId = token.orgId as string
+        session.user.status = String(token.status ?? "inactive")
 
         session.user.organizationRole =
-          token.organizationRole as
-            | string
-            | null
+          token.organizationRole as string | null
 
         session.user.employeeRole =
-          token.employeeRole as
-            | string
-            | null
+          token.employeeRole as string | null
 
         session.user.employeeId =
-          token.employeeId as
-            | string
-            | null
+          token.employeeId as string | null
 
         session.user.isInternalEmployee =
-          Boolean(
-            token.isInternalEmployee
-          )
+          Boolean(token.isInternalEmployee)
 
         session.user.subscriptionPlan =
           token.subscriptionPlan as any
 
         session.user.industry =
-          token.industry as
-            | string
-            | null
+          token.industry as string | null
+
+        session.user.accountType =
+          token.accountType as "internal" | "partner" | undefined
+
+        session.user.partnerAccountId =
+          token.partnerAccountId as string | null
+
+        session.user.partnerId =
+          token.partnerId as string | null
+
+        session.user.partnerMemberId =
+          token.partnerMemberId as string | null
+
+        session.user.partnerRole =
+          token.partnerRole as string | null
       }
 
       return session

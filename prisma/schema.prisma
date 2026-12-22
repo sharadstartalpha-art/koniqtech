@@ -6738,14 +6738,11 @@ model PartnerMember {
 
   partner SalesPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
 
-  // Existing KoniqTech customer/internal user relationship.
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  // New independent external partner account relationship.
   partnerAccount PartnerAccount? @relation(fields: [partnerAccountId], references: [id], onDelete: Cascade)
 
-  assignedLeads PartnerLead[] @relation("PartnerLeadOwner")
-
+  assignedLeads     PartnerLead[]    @relation("PartnerLeadOwner")
   scheduledMeetings PartnerMeeting[] @relation("PartnerMeetingScheduler")
 
   @@unique([partnerId, userId])

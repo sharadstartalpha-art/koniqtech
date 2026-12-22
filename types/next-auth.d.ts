@@ -12,6 +12,7 @@ declare module "next-auth" {
 
       role: PlatformRole
 
+
       orgId: string
 
       status: string
@@ -50,6 +51,16 @@ declare module "next-auth" {
       image:
         | string
         | null
+
+        accountType?: "internal" | "partner"
+
+partnerAccountId?: string | null
+
+partnerId?: string | null
+
+partnerMemberId?: string | null
+
+partnerRole?: string | null
     } & DefaultSession["user"]
   }
 
@@ -84,6 +95,16 @@ declare module "next-auth" {
     industry:
       | string
       | null
+
+      accountType?: "internal" | "partner"
+
+partnerAccountId?: string | null
+
+partnerId?: string | null
+
+partnerMemberId?: string | null
+
+partnerRole?: string | null
   }
 }
 
@@ -119,5 +140,15 @@ declare module "next-auth/jwt" {
     industry?:
       | string
       | null
+
+      accountType?: "internal" | "partner"
+
+partnerAccountId?: string | null
+
+partnerId?: string | null
+
+partnerMemberId?: string | null
+
+partnerRole?: string | null
   }
 }

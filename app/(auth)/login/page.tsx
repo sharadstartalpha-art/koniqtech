@@ -132,6 +132,32 @@ export default function LoginPage() {
           .trim()
           .toLowerCase()
 
+
+          /* =====================================================
+   EXTERNAL PARTNER LOGIN
+===================================================== */
+
+const accountType =
+  String(session?.user?.accountType ?? "")
+    .trim()
+    .toLowerCase()
+
+const partnerAccountId =
+  session?.user?.partnerAccountId
+
+if (accountType === "partner") {
+  if (!partnerAccountId) {
+    alert(
+      "Partner account could not be verified. Please contact KoniqTech support."
+    )
+
+    setLoading(false)
+    return
+  }
+
+  window.location.replace("/partner/dashboard")
+  return
+}
       /* =====================================================
          SUPER ADMIN
       ===================================================== */

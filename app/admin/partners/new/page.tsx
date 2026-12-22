@@ -1,10 +1,13 @@
-
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { createHash, randomBytes } from "crypto";
+import { Resend } from "resend";
 
 export const dynamic = "force-dynamic";
+
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 async function createPartner(formData: FormData) {
   "use server";
@@ -22,9 +25,50 @@ async function createPartner(formData: FormData) {
   }
 
   const name = String(formData.get("name") || "").trim();
+  const email = String(formData.get("email") || "")
+    .trim()
+    .toLowerCase();
 
   if (!name) {
     throw new Error("Partner name is required.");
+  }
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("A valid partner email address is required.");
+  }
+
+  // Do not allow an internal CRM user or Super Admin
+  // to be registered as an independent partner account.
+  const existingUser = await prisma.user.findFirst({
+    where: {
+      email: {
+        equals: email,
+        mode: "insensitive",
+      },
+    },
+    select: { id: true },
+  });
+
+  if (existingUser) {
+    throw new Error(
+      "This email already belongs to an internal KoniqTech user. Please enter the partner's own email address."
+    );
+  }
+
+  const existingPartnerAccount = await prisma.partnerAccount.findFirst({
+    where: {
+      email: {
+        equals: email,
+        mode: "insensitive",
+      },
+    },
+    select: { id: true },
+  });
+
+  if (existingPartnerAccount) {
+    throw new Error(
+      "A partner account already exists with this email address."
+    );
   }
 
   const optionalText = (key: string) => {
@@ -34,21 +78,34 @@ async function createPartner(formData: FormData) {
 
   const optionalNumber = (key: string) => {
     const value = String(formData.get(key) || "").trim();
+
     if (!value) return null;
 
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
   };
 
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = createHash("sha256")
+    .update(token)
+    .digest("hex");
+
+  const expiresAt = new Date(
+    Date.now() + 7 * 24 * 60 * 60 * 1000
+  );
+
+  // Create partner, agreement and owner invitation.
   const partner = await prisma.salesPartner.create({
     data: {
       orgId,
       name,
       legalName: optionalText("legalName"),
-      partnerType: String(formData.get("partnerType") || "individual"),
+      partnerType: String(
+        formData.get("partnerType") || "individual"
+      ),
       country: optionalText("country"),
       city: optionalText("city"),
-      email: optionalText("email"),
+      email,
       phone: optionalText("phone"),
       website: optionalText("website"),
       status: String(formData.get("status") || "active"),
@@ -71,17 +128,22 @@ async function createPartner(formData: FormData) {
           fixedAmount: optionalNumber("fixedAmount"),
 
           currency: String(formData.get("currency") || "USD"),
+
           commissionBasis: String(
             formData.get("commissionBasis") || "first_payment"
           ),
 
           commissionDuration: optionalNumber("commissionDuration"),
+
           paymentCondition: String(
             formData.get("paymentCondition") || "payment_received"
           ),
 
           effectiveFrom: new Date(
-            String(formData.get("effectiveFrom") || new Date().toISOString().slice(0, 10))
+            String(
+              formData.get("effectiveFrom") ||
+              new Date().toISOString().slice(0, 10)
+            )
           ),
 
           effectiveTo: optionalText("effectiveTo")
@@ -92,13 +154,102 @@ async function createPartner(formData: FormData) {
           notes: optionalText("agreementNotes"),
         },
       },
+
     },
   });
 
+  let invitation;
+
+  try {
+    invitation = await prisma.partnerInvitation.create({
+      data: {
+        partnerId: partner.id,
+        email,
+        memberRole: "owner",
+        tokenHash,
+        status: "pending",
+        expiresAt,
+      },
+    });
+
+    if (!process.env.RESEND_API_KEY) {
+      throw new Error("RESEND_API_KEY is not configured.");
+    }
+
+    const appUrl =
+      process.env.NEXT_PUBLIC_APP_URL || "https://koniqtech.com";
+
+    const inviteUrl =
+      `${appUrl.replace(/\/$/, "")}/partner-invite/${token}`;
+
+    const result = await resend.emails.send({
+      from: "KoniqTech <noreply@koniqtech.com>",
+      to: email,
+      subject: `Complete your KoniqTech partner registration`,
+      html: `
+        <!DOCTYPE html>
+        <html>
+        <body style="margin:0;padding:30px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+          <div style="max-width:560px;margin:auto;background:#ffffff;padding:32px;border:1px solid #e2e8f0;border-radius:14px;">
+
+            <h2>Welcome to KoniqTech!</h2>
+
+            <p style="line-height:1.7;color:#475569;">
+              You have been invited to join the KoniqTech partner network
+              as the owner of <strong>${name.replace(/[&<>"']/g, "")}</strong>.
+            </p>
+
+            <p style="line-height:1.7;color:#475569;">
+              Click below to create your independent partner account
+              and set your password.
+            </p>
+
+            <p style="margin:28px 0;">
+              <a href="${inviteUrl}"
+                style="display:inline-block;background:#2563eb;color:white;text-decoration:none;padding:14px 24px;border-radius:8px;font-weight:bold;">
+                Create Partner Account
+              </a>
+            </p>
+
+            <p style="font-size:13px;color:#64748b;">
+              This invitation expires in seven days.
+            </p>
+
+            <p style="font-size:13px;color:#64748b;">
+              If you were not expecting this invitation, you can ignore this email.
+            </p>
+
+            <p style="font-size:12px;color:#94a3b8;margin-top:28px;">
+              KoniqTech CRM
+            </p>
+
+          </div>
+        </body>
+        </html>
+      `,
+    });
+
+    if (result.error) {
+      throw new Error(result.error.message);
+    }
+  } catch (error) {
+    // Roll back the partner and its agreement if invitation delivery fails.
+    await prisma.salesPartner.delete({
+      where: { id: partner.id },
+    });
+
+    console.error("Partner invitation email failed:", error);
+
+    throw new Error(
+      "Partner was not created because the invitation email could not be sent. Please check your email configuration and try again."
+    );
+  }
+
   revalidatePath("/admin/partners");
   revalidatePath("/admin/partners/list");
+  revalidatePath(`/admin/partners/${partner.id}/invitations`);
 
-  redirect(`/admin/partners/${partner.id}`);
+  redirect(`/admin/partners/${partner.id}/invitations`);
 }
 
 const inputClass =
@@ -208,7 +359,13 @@ export default async function NewPartnerPage() {
 
             <Field label="Country" name="country" />
             <Field label="City" name="city" />
-            <Field label="Email" name="email" type="email" />
+            <Field
+  label="Partner Email"
+  name="email"
+  type="email"
+  required
+  placeholder="partner@example.com"
+/>
             <Field label="Phone / WhatsApp" name="phone" />
             <Field label="Website" name="website" />
           </div>

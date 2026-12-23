@@ -27,7 +27,9 @@ function statusStyle(status: string) {
 }
 
 function formatStatus(status: string) {
-  return status.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase())
+  return status
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, c => c.toUpperCase())
 }
 
 function formatDate(date: Date | null | undefined) {
@@ -202,6 +204,19 @@ export default async function PartnerLeadDetailsPage({
       ["cancelled", "completed"].includes(meeting.status.toLowerCase())
   )
 
+  // Upcoming follow-ups, sorted by nearest date first.
+  const upcomingFollowUps = lead.activities
+    .filter(
+      activity =>
+        activity.nextFollowUpAt &&
+        activity.nextFollowUpAt >= now
+    )
+    .sort(
+      (a, b) =>
+        new Date(a.nextFollowUpAt!).getTime() -
+        new Date(b.nextFollowUpAt!).getTime()
+    )
+
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6">
 
@@ -231,7 +246,9 @@ export default async function PartnerLeadDetailsPage({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyle(lead.status)}`}>
+          <span
+            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyle(lead.status)}`}
+          >
             {formatStatus(lead.status)}
           </span>
 
@@ -447,6 +464,97 @@ export default async function PartnerLeadDetailsPage({
 
       </section>
 
+      {/* Upcoming Follow-ups */}
+
+      <section className="overflow-hidden rounded-xl border border-orange-200 bg-white shadow-sm">
+
+        <div className="flex flex-col justify-between gap-3 border-b border-orange-100 px-5 py-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Upcoming Follow-ups
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Your next planned conversations and follow-up reminders.
+            </p>
+          </div>
+
+          <Link
+            href={`/partner/leads/${lead.id}/activities/new`}
+            className="text-sm font-semibold text-blue-600 hover:text-blue-700"
+          >
+            + Add Follow-up
+          </Link>
+        </div>
+
+        {upcomingFollowUps.length === 0 ? (
+          <div className="p-8 text-center">
+            <p className="font-medium text-slate-700">
+              No upcoming follow-ups
+            </p>
+            <p className="mt-1 text-sm text-slate-500">
+              Record a conversation and set its next follow-up date and time.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[950px] text-left text-sm">
+
+              <thead className="bg-orange-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-5 py-3">S.No.</th>
+                  <th className="px-5 py-3">Follow-up Date & Time</th>
+                  <th className="px-5 py-3">Activity Type</th>
+                  <th className="px-5 py-3">Subject</th>
+                  <th className="px-5 py-3">Notes</th>
+                  <th className="px-5 py-3">Assigned To</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100">
+                {upcomingFollowUps.map((activity, index) => {
+                  const createdBy =
+                    activity.createdBy?.partnerAccount?.name ||
+                    activity.createdBy?.user?.name ||
+                    "Partner member"
+
+                  return (
+                    <tr key={activity.id} className="hover:bg-orange-50/40">
+
+                      <td className="px-5 py-4 text-slate-500">
+                        {index + 1}
+                      </td>
+
+                      <td className="whitespace-nowrap px-5 py-4 font-semibold text-orange-700">
+                        {formatDate(activity.nextFollowUpAt)}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        {formatStatus(activity.activityType)}
+                      </td>
+
+                      <td className="px-5 py-4 font-medium text-slate-800">
+                        {activity.subject || "—"}
+                      </td>
+
+                      <td className="max-w-sm whitespace-pre-wrap px-5 py-4 text-slate-600">
+                        {activity.description || "—"}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {createdBy}
+                      </td>
+
+                    </tr>
+                  )
+                })}
+              </tbody>
+
+            </table>
+          </div>
+        )}
+
+      </section>
+
       {/* Meeting Schedule */}
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -479,6 +587,7 @@ export default async function PartnerLeadDetailsPage({
 
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
+                  <th className="px-5 py-3">S.No.</th>
                   <th className="px-5 py-3">Date & Time</th>
                   <th className="px-5 py-3">Meeting Type</th>
                   <th className="px-5 py-3">Duration</th>
@@ -490,10 +599,14 @@ export default async function PartnerLeadDetailsPage({
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {lead.meetings.map(meeting => (
+                {lead.meetings.map((meeting, index) => (
                   <tr key={meeting.id} className="hover:bg-slate-50">
 
-                    <td className="px-5 py-4 font-medium text-slate-800">
+                    <td className="px-5 py-4 text-slate-500">
+                      {index + 1}
+                    </td>
+
+                    <td className="whitespace-nowrap px-5 py-4 font-medium text-slate-800">
                       {formatDate(meeting.meetingDate)}
                     </td>
 
@@ -512,7 +625,9 @@ export default async function PartnerLeadDetailsPage({
                     </td>
 
                     <td className="px-5 py-4">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(meeting.status)}`}>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(meeting.status)}`}
+                      >
                         {formatStatus(meeting.status)}
                       </span>
                     </td>
@@ -555,7 +670,7 @@ export default async function PartnerLeadDetailsPage({
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              Track calls, emails, WhatsApp messages and next follow-ups.
+              Complete history of calls, emails, WhatsApp messages and notes.
             </p>
           </div>
 
@@ -573,10 +688,11 @@ export default async function PartnerLeadDetailsPage({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[950px] text-left text-sm">
+            <table className="w-full min-w-[1050px] text-left text-sm">
 
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
+                  <th className="px-5 py-3">S.No.</th>
                   <th className="px-5 py-3">Date & Time</th>
                   <th className="px-5 py-3">Type</th>
                   <th className="px-5 py-3">Subject</th>
@@ -587,7 +703,7 @@ export default async function PartnerLeadDetailsPage({
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {lead.activities.map(activity => {
+                {lead.activities.map((activity, index) => {
 
                   const createdBy =
                     activity.createdBy?.partnerAccount?.name ||
@@ -596,6 +712,10 @@ export default async function PartnerLeadDetailsPage({
 
                   return (
                     <tr key={activity.id} className="hover:bg-slate-50">
+
+                      <td className="px-5 py-4 text-slate-500">
+                        {index + 1}
+                      </td>
 
                       <td className="whitespace-nowrap px-5 py-4 text-slate-600">
                         {formatDate(activity.activityDate)}

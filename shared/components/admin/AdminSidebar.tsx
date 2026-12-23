@@ -167,6 +167,10 @@ export default function AdminSidebar() {
       "People",
     ])
 
+
+    const [expandedLoaded, setExpandedLoaded] =
+    useState(false)
+
   const [collapsed, setCollapsed] =
     useState(false)
 
@@ -175,13 +179,13 @@ export default function AdminSidebar() {
   ======================================================== */
 
   useEffect(() => {
+  if (!expandedLoaded) return
 
-    localStorage.setItem(
-      "admin-sidebar-expanded",
-      JSON.stringify(expanded)
-    )
-
-  }, [expanded])
+  localStorage.setItem(
+    "admin-sidebar-expanded",
+    JSON.stringify(expanded)
+  )
+}, [expanded, expandedLoaded])
 
   /* ========================================================
      LOAD LOCAL STORAGE
@@ -236,7 +240,8 @@ export default function AdminSidebar() {
 
     }
 
-  }, [])
+  }, []),
+  setExpandedLoaded(true)
 
   /* ========================================================
      SAVE COLLAPSED STATE

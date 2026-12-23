@@ -459,6 +459,15 @@ export default async function PartnerLeadsPage({
 
                       <td className="px-5 py-4">
   <div className="flex items-center gap-2">
+
+<Link
+  href={`/partner/leads/${lead.id}`}
+  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+>
+  View
+</Link>
+
+
     <Link
       href={`/partner/leads/${lead.id}/edit`}
       className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-600 transition hover:bg-blue-50"

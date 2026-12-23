@@ -6745,6 +6745,8 @@ model PartnerMember {
   assignedLeads     PartnerLead[]    @relation("PartnerLeadOwner")
   scheduledMeetings PartnerMeeting[] @relation("PartnerMeetingScheduler")
 
+  createdActivities PartnerLeadActivity[] @relation("PartnerLeadActivityCreator")
+
   @@unique([partnerId, userId])
   @@index([partnerId])
   @@index([status])
@@ -6800,6 +6802,7 @@ model PartnerLead {
   convertedAt           DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
+  activities PartnerLeadActivity[]
 
   partner        SalesPartner        @relation(fields: [partnerId], references: [id], onDelete: Cascade)
   assignedMember PartnerMember?      @relation("PartnerLeadOwner", fields: [assignedMemberId], references: [id], onDelete: SetNull)
@@ -6909,4 +6912,33 @@ model PartnerAccount {
   membership PartnerMember?
 
   @@index([status])
+}
+
+
+
+model PartnerLeadActivity {
+  id                 String   @id @default(uuid())
+  partnerLeadId      String
+  createdByMemberId  String?
+
+  activityType String   @default("note")
+  // call | email | whatsapp | meeting | follow_up | note
+
+  subject      String?
+  description  String?  @db.Text
+
+  activityDate    DateTime @default(now())
+  nextFollowUpAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lead PartnerLead @relation(fields: [partnerLeadId],references: [id],onDelete: Cascade)
+
+  createdBy PartnerMember? @relation("PartnerLeadActivityCreator",fields: [createdByMemberId],references: [id],onDelete: SetNull)
+
+  @@index([partnerLeadId])
+  @@index([createdByMemberId])
+  @@index([activityDate])
+  @@index([nextFollowUpAt])
 }

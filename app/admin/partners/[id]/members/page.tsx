@@ -1,57 +1,90 @@
 
-import Link from "next/link";
-import { auth } from "@/auth";
-import prisma from "@/shared/lib/prisma";
-import { redirect, notFound } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import Link from "next/link"
+import { auth } from "@/auth"
+import prisma from "@/shared/lib/prisma"
+import { redirect, notFound } from "next/navigation"
+import { revalidatePath } from "next/cache"
+import {
+  ArrowLeft,
+  Users,
+  UserCheck,
+  UserX,
+  ShieldCheck,
+  UserPlus,
+  Target,
+} from "lucide-react"
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-dynamic"
+
+const roles = ["owner", "manager", "salesperson", "setter"]
 
 const inputClass =
-  "w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
-
-const roles = ["owner", "manager", "salesperson", "setter"];
+  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
 
 function titleCase(value: string) {
-  return value.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return value
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
 async function verifyPartnerAccess(partnerId: string) {
-  const session = await auth();
+  const session = await auth()
 
-  if (!session?.user) redirect("/login");
+  if (!session?.user) redirect("/login")
 
-  const orgId = (session.user as any).orgId;
+  const user = session.user as any
 
-  if (!orgId) redirect("/login");
+  if (
+    String(user.role || "").toLowerCase() !== "super_admin"
+  ) {
+    redirect("/admin/dashboard")
+  }
+
+  const orgId = String(user.orgId || "")
+
+  if (!orgId) redirect("/admin/dashboard")
 
   const partner = await prisma.salesPartner.findFirst({
-    where: { id: partnerId, orgId },
-    select: { id: true },
-  });
+    where: {
+      id: partnerId,
+      orgId,
+    },
+    select: {
+      id: true,
+    },
+  })
 
-  if (!partner) notFound();
+  if (!partner) notFound()
 
-  return partner;
+  return partner
 }
 
-async function addPartnerMember(partnerId: string, formData: FormData) {
-  "use server";
+/* -------------------------------------------------------
+   ADD EXISTING INTERNAL USER
+------------------------------------------------------- */
 
-  await verifyPartnerAccess(partnerId);
+async function addPartnerMember(
+  partnerId: string,
+  formData: FormData
+) {
+  "use server"
+
+  await verifyPartnerAccess(partnerId)
 
   const email = String(formData.get("email") || "")
     .trim()
-    .toLowerCase();
+    .toLowerCase()
 
-  const memberRole = String(formData.get("memberRole") || "salesperson");
+  const memberRole = String(
+    formData.get("memberRole") || "salesperson"
+  )
 
   if (!email) {
-    throw new Error("Member email is required.");
+    throw new Error("Member email is required.")
   }
 
   if (!roles.includes(memberRole)) {
-    throw new Error("Invalid partner member role.");
+    throw new Error("Invalid partner member role.")
   }
 
   const user = await prisma.user.findUnique({
@@ -66,18 +99,18 @@ async function addPartnerMember(partnerId: string, formData: FormData) {
         },
       },
     },
-  });
+  })
 
   if (!user) {
     throw new Error(
       "No existing KoniqTech user was found with this email. Create the user account first."
-    );
+    )
   }
 
   if (user.partnerMembership) {
     throw new Error(
       "This user is already assigned to an external partner."
-    );
+    )
   }
 
   await prisma.partnerMember.create({
@@ -87,27 +120,31 @@ async function addPartnerMember(partnerId: string, formData: FormData) {
       memberRole,
       status: "active",
     },
-  });
+  })
 
-  revalidatePath(`/admin/partners/${partnerId}/members`);
-  revalidatePath(`/admin/partners/${partnerId}`);
+  revalidatePath(`/admin/partners/${partnerId}/members`)
+  revalidatePath(`/admin/partners/${partnerId}`)
 
-  redirect(`/admin/partners/${partnerId}/members`);
+  redirect(`/admin/partners/${partnerId}/members`)
 }
+
+/* -------------------------------------------------------
+   UPDATE MEMBER STATUS
+------------------------------------------------------- */
 
 async function updateMemberStatus(
   partnerId: string,
   memberId: string,
   formData: FormData
 ) {
-  "use server";
+  "use server"
 
-  await verifyPartnerAccess(partnerId);
+  await verifyPartnerAccess(partnerId)
 
-  const status = String(formData.get("status") || "");
+  const status = String(formData.get("status") || "")
 
   if (!["active", "inactive"].includes(status)) {
-    throw new Error("Invalid member status.");
+    throw new Error("Invalid member status.")
   }
 
   const member = await prisma.partnerMember.findFirst({
@@ -115,35 +152,47 @@ async function updateMemberStatus(
       id: memberId,
       partnerId,
     },
-    select: { id: true },
-  });
+    select: {
+      id: true,
+    },
+  })
 
-  if (!member) notFound();
+  if (!member) notFound()
 
   await prisma.partnerMember.update({
-    where: { id: memberId },
-    data: { status },
-  });
+    where: {
+      id: memberId,
+    },
+    data: {
+      status,
+    },
+  })
 
-  revalidatePath(`/admin/partners/${partnerId}/members`);
-  revalidatePath(`/admin/partners/${partnerId}`);
+  revalidatePath(`/admin/partners/${partnerId}/members`)
+  revalidatePath(`/admin/partners/${partnerId}`)
 
-  redirect(`/admin/partners/${partnerId}/members`);
+  redirect(`/admin/partners/${partnerId}/members`)
 }
+
+/* -------------------------------------------------------
+   UPDATE MEMBER ROLE
+------------------------------------------------------- */
 
 async function updateMemberRole(
   partnerId: string,
   memberId: string,
   formData: FormData
 ) {
-  "use server";
+  "use server"
 
-  await verifyPartnerAccess(partnerId);
+  await verifyPartnerAccess(partnerId)
 
-  const memberRole = String(formData.get("memberRole") || "");
+  const memberRole = String(
+    formData.get("memberRole") || ""
+  )
 
   if (!roles.includes(memberRole)) {
-    throw new Error("Invalid partner member role.");
+    throw new Error("Invalid partner member role.")
   }
 
   const member = await prisma.partnerMember.findFirst({
@@ -151,35 +200,54 @@ async function updateMemberRole(
       id: memberId,
       partnerId,
     },
-    select: { id: true },
-  });
+    select: {
+      id: true,
+    },
+  })
 
-  if (!member) notFound();
+  if (!member) notFound()
 
   await prisma.partnerMember.update({
-    where: { id: memberId },
-    data: { memberRole },
-  });
+    where: {
+      id: memberId,
+    },
+    data: {
+      memberRole,
+    },
+  })
 
-  revalidatePath(`/admin/partners/${partnerId}/members`);
+  revalidatePath(`/admin/partners/${partnerId}/members`)
+  revalidatePath(`/admin/partners/${partnerId}`)
 
-  redirect(`/admin/partners/${partnerId}/members`);
+  redirect(`/admin/partners/${partnerId}/members`)
 }
+
+/* -------------------------------------------------------
+   PAGE
+------------------------------------------------------- */
 
 export default async function PartnerMembersPage({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: Promise<{ id: string }>
 }) {
-  const session = await auth();
+  const session = await auth()
 
-  if (!session?.user) redirect("/login");
+  if (!session?.user) redirect("/login")
 
-  const orgId = (session.user as any).orgId;
+  const currentUser = session.user as any
 
-  if (!orgId) redirect("/login");
+  if (
+    String(currentUser.role || "").toLowerCase() !== "super_admin"
+  ) {
+    redirect("/admin/dashboard")
+  }
 
-  const { id } = await params;
+  const orgId = String(currentUser.orgId || "")
+
+  if (!orgId) redirect("/admin/dashboard")
+
+  const { id } = await params
 
   const partner = await prisma.salesPartner.findFirst({
     where: {
@@ -188,8 +256,18 @@ export default async function PartnerMembersPage({
     },
     include: {
       members: {
+        orderBy: {
+          createdAt: "desc",
+        },
         include: {
           user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+          partnerAccount: {
             select: {
               id: true,
               name: true,
@@ -202,114 +280,128 @@ export default async function PartnerMembersPage({
             },
           },
         },
-        orderBy: {
-          createdAt: "desc",
-        },
       },
     },
-  });
+  })
 
-  if (!partner) notFound();
+  if (!partner) notFound()
 
-  const members = partner.members;
+  const members = partner.members
 
   const activeMembers = members.filter(
     (member) => member.status === "active"
-  ).length;
+  ).length
 
   const inactiveMembers = members.filter(
     (member) => member.status === "inactive"
-  ).length;
+  ).length
 
   const owners = members.filter(
     (member) => member.memberRole === "owner"
-  ).length;
+  ).length
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* Header */}
+    <div className="space-y-6">
+
+      {/* HEADER */}
+
       <div>
         <Link
           href={`/admin/partners/${partner.id}`}
-          className="text-sm text-blue-600 hover:underline"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 transition hover:text-blue-600"
         >
-          ← Back to Partner Profile
+          <ArrowLeft size={15} />
+          Back to Partner Profile
         </Link>
 
-        <div className="mt-3 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="mt-4 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-950">
               Partner Team Members
             </h1>
-            <p className="mt-1 text-sm text-gray-500">
-              Manage the people working under {partner.name}.
+
+            <p className="mt-1 text-sm text-slate-500">
+              Manage team members, roles and access for {partner.name}.
             </p>
           </div>
 
           <Link
             href={`/admin/partners/${partner.id}/leads`}
-            className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
           >
             Manage Partner Leads
           </Link>
         </div>
       </div>
 
-      {/* Summary */}
+      {/* SUMMARY CARDS */}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          {
-            label: "Total Members",
-            value: members.length,
-            color: "text-gray-900",
-          },
-          {
-            label: "Active Members",
-            value: activeMembers,
-            color: "text-green-600",
-          },
-          {
-            label: "Inactive Members",
-            value: inactiveMembers,
-            color: "text-red-600",
-          },
-          {
-            label: "Owners",
-            value: owners,
-            color: "text-blue-600",
-          },
-        ].map((item) => (
-          <div
-            key={item.label}
-            className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm"
-          >
-            <p className="text-sm text-gray-500">{item.label}</p>
-            <p className={`mt-2 text-2xl font-bold ${item.color}`}>
-              {item.value}
-            </p>
-          </div>
-        ))}
+
+        <StatCard
+          title="Total Members"
+          value={members.length}
+          icon={<Users size={19} />}
+          color="blue"
+        />
+
+        <StatCard
+          title="Active Members"
+          value={activeMembers}
+          icon={<UserCheck size={19} />}
+          color="green"
+        />
+
+        <StatCard
+          title="Inactive Members"
+          value={inactiveMembers}
+          icon={<UserX size={19} />}
+          color="orange"
+        />
+
+        <StatCard
+          title="Owners"
+          value={owners}
+          icon={<ShieldCheck size={19} />}
+          color="purple"
+        />
+
       </div>
 
-      {/* Add member */}
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
-        <h2 className="text-lg font-semibold text-gray-900">
-          Add Team Member
-        </h2>
+      {/* ADD MEMBER */}
 
-        <p className="mb-5 mt-1 text-sm text-gray-500">
-          Add an existing KoniqTech user to this partner. The user must
-          already have an account.
-        </p>
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+
+        <div className="border-b border-slate-200 p-5 sm:p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <UserPlus size={19} />
+            </div>
+
+            <div>
+              <h2 className="font-semibold text-slate-900">
+                Add Existing Team Member
+              </h2>
+
+              <p className="mt-1 text-sm text-slate-500">
+                Add an existing KoniqTech internal user to this partner.
+              </p>
+            </div>
+          </div>
+        </div>
 
         <form
           action={addPartnerMember.bind(null, partner.id)}
-          className="grid grid-cols-1 items-end gap-4 md:grid-cols-3"
+          className="grid grid-cols-1 items-end gap-4 p-5 sm:p-6 md:grid-cols-3"
         >
           <div>
-            <label htmlFor="email" className="mb-1.5 block text-sm font-medium text-gray-700">
+            <label
+              htmlFor="email"
+              className="mb-1.5 block text-sm font-medium text-slate-700"
+            >
               User Email *
             </label>
+
             <input
               id="email"
               name="email"
@@ -321,57 +413,97 @@ export default async function PartnerMembersPage({
           </div>
 
           <div>
-            <label htmlFor="memberRole" className="mb-1.5 block text-sm font-medium text-gray-700">
+            <label
+              htmlFor="memberRole"
+              className="mb-1.5 block text-sm font-medium text-slate-700"
+            >
               Partner Role
             </label>
+
             <select
               id="memberRole"
               name="memberRole"
               defaultValue="salesperson"
               className={inputClass}
             >
-              <option value="owner">Owner</option>
-              <option value="manager">Manager</option>
-              <option value="salesperson">Salesperson</option>
-              <option value="setter">Setter</option>
+              {roles.map((role) => (
+                <option key={role} value={role}>
+                  {titleCase(role)}
+                </option>
+              ))}
             </select>
           </div>
 
           <button
             type="submit"
-            className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700"
           >
-            + Add Team Member
+            <UserPlus size={17} />
+            Add Team Member
           </button>
         </form>
-      </section>
 
-      {/* Members table */}
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Team Directory
-          </h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Manage member roles and access status.
+        <div className="border-t border-slate-100 px-5 py-3 sm:px-6">
+          <p className="text-xs text-slate-500">
+            Independent partner accounts should be added through the Partner Invitations page.
           </p>
         </div>
 
+      </section>
+
+      {/* TEAM DIRECTORY */}
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-semibold text-slate-900">
+              Team Directory
+            </h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Manage member roles and account access.
+            </p>
+          </div>
+
+          <span className="w-fit rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
+            {members.length} member{members.length === 1 ? "" : "s"}
+          </span>
+        </div>
+
         {members.length === 0 ? (
-          <div className="px-5 py-14 text-center">
-            <h3 className="font-semibold text-gray-900">
+          <div className="flex flex-col items-center justify-center px-5 py-14 text-center">
+
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+              <Users size={22} />
+            </div>
+
+            <h3 className="font-semibold text-slate-900">
               No team members added
             </h3>
-            <p className="mt-1 text-sm text-gray-500">
-              Add an existing user using the form above.
+
+            <p className="mt-1 text-sm text-slate-500">
+              Add an internal user or invite an independent partner member.
             </p>
+
+            <Link
+              href={`/admin/partners/${partner.id}/invitations`}
+              className="mt-4 text-sm font-semibold text-blue-600 hover:text-blue-700"
+            >
+              Manage Invitations →
+            </Link>
+
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
-              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+
+            <table className="w-full min-w-[950px] text-left text-sm">
+
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
+                  <th className="w-16 px-5 py-4 font-semibold">#</th>
                   <th className="px-5 py-4 font-semibold">Member</th>
+                  <th className="px-5 py-4 font-semibold">Account Type</th>
                   <th className="px-5 py-4 font-semibold">Role</th>
                   <th className="px-5 py-4 font-semibold">Assigned Leads</th>
                   <th className="px-5 py-4 font-semibold">Joined</th>
@@ -380,114 +512,202 @@ export default async function PartnerMembersPage({
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-gray-100">
-                {members.map((member) => (
-                  <tr key={member.id} className="hover:bg-gray-50">
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-gray-900">
-                       {member.user?.name || "Unnamed User"}
-                      </p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {member.user?.email || "No email linked"}
-                      </p>
-                    </td>
+              <tbody className="divide-y divide-slate-100">
 
-                    <td className="px-5 py-4">
-                      <form
-                        action={updateMemberRole.bind(
-                          null,
-                          partner.id,
-                          member.id
-                        )}
-                        className="flex items-center gap-2"
-                      >
-                        <select
-                          name="memberRole"
-                          defaultValue={member.memberRole}
-                          className="rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs"
+                {members.map((member, index) => {
+                  const name =
+                    member.partnerAccount?.name ||
+                    member.user?.name ||
+                    "Unnamed Member"
+
+                  const email =
+                    member.partnerAccount?.email ||
+                    member.user?.email ||
+                    "No email linked"
+
+                  const accountType = member.partnerAccount
+                    ? "Partner Account"
+                    : "Internal User"
+
+                  return (
+                    <tr
+                      key={member.id}
+                      className="transition hover:bg-slate-50/70"
+                    >
+                      <td className="px-5 py-4 text-slate-500">
+                        {index + 1}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-slate-900">
+                          {name}
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          {email}
+                        </p>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                          {accountType}
+                        </span>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <form
+                          action={updateMemberRole.bind(
+                            null,
+                            partner.id,
+                            member.id
+                          )}
+                          className="flex items-center gap-2"
                         >
-                          {roles.map((role) => (
-                            <option key={role} value={role}>
-                              {titleCase(role)}
-                            </option>
-                          ))}
-                        </select>
+                          <select
+                            name="memberRole"
+                            defaultValue={member.memberRole}
+                            aria-label={`Role for ${name}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs"
+                          >
+                            {roles.map((role) => (
+                              <option key={role} value={role}>
+                                {titleCase(role)}
+                              </option>
+                            ))}
+                          </select>
 
-                        <button
-                          type="submit"
-                          className="text-xs font-medium text-blue-600 hover:underline"
-                        >
-                          Save
-                        </button>
-                      </form>
-                    </td>
+                          <button
+                            type="submit"
+                            className="text-xs font-semibold text-blue-600 hover:text-blue-700"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      </td>
 
-                    <td className="px-5 py-4 font-medium text-gray-800">
-                      {member._count.assignedLeads}
-                    </td>
+                      <td className="px-5 py-4">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                          <Target size={14} className="text-slate-400" />
+                          {member._count.assignedLeads}
+                        </span>
+                      </td>
 
-                    <td className="px-5 py-4 whitespace-nowrap text-gray-500">
-                      {new Date(member.createdAt).toLocaleDateString("en-IN")}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                          member.status === "active"
-                            ? "bg-green-100 text-green-700"
-                            : "bg-gray-100 text-gray-600"
-                        }`}
-                      >
-                        {titleCase(member.status)}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <form
-                        action={updateMemberStatus.bind(
-                          null,
-                          partner.id,
-                          member.id
-                        )}
-                      >
-                        <input
-                          type="hidden"
-                          name="status"
-                          value={
-                            member.status === "active"
-                              ? "inactive"
-                              : "active"
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-600">
+                        {new Date(member.createdAt).toLocaleDateString(
+                          "en-IN",
+                          {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
                           }
-                        />
+                        )}
+                      </td>
 
-                        <button
-                          type="submit"
-                          className={`text-xs font-semibold hover:underline ${
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
                             member.status === "active"
-                              ? "text-red-600"
-                              : "text-green-600"
+                              ? "bg-green-50 text-green-700"
+                              : "bg-slate-100 text-slate-600"
                           }`}
                         >
-                          {member.status === "active"
-                            ? "Deactivate"
-                            : "Activate"}
-                        </button>
-                      </form>
-                    </td>
-                  </tr>
-                ))}
+                          {titleCase(member.status)}
+                        </span>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <form
+                          action={updateMemberStatus.bind(
+                            null,
+                            partner.id,
+                            member.id
+                          )}
+                        >
+                          <input
+                            type="hidden"
+                            name="status"
+                            value={
+                              member.status === "active"
+                                ? "inactive"
+                                : "active"
+                            }
+                          />
+
+                          <button
+                            type="submit"
+                            className={`whitespace-nowrap text-xs font-semibold hover:underline ${
+                              member.status === "active"
+                                ? "text-red-600"
+                                : "text-green-600"
+                            }`}
+                          >
+                            {member.status === "active"
+                              ? "Deactivate"
+                              : "Activate"}
+                          </button>
+                        </form>
+                      </td>
+                    </tr>
+                  )
+                })}
+
               </tbody>
             </table>
+
           </div>
         )}
 
         {members.length > 0 && (
-          <div className="border-t border-gray-200 px-5 py-3 text-sm text-gray-500">
-            Showing {members.length} team member
-            {members.length === 1 ? "" : "s"}.
+          <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+            Showing all {members.length} team members.
           </div>
         )}
+
       </section>
+
     </div>
-  );
+  )
+}
+
+/* -------------------------------------------------------
+   SUMMARY CARD
+------------------------------------------------------- */
+
+function StatCard({
+  title,
+  value,
+  icon,
+  color,
+}: {
+  title: string
+  value: number
+  icon: React.ReactNode
+  color: "blue" | "green" | "orange" | "purple"
+}) {
+  const colors = {
+    blue: "bg-blue-50 text-blue-600",
+    green: "bg-green-50 text-green-600",
+    orange: "bg-orange-50 text-orange-600",
+    purple: "bg-purple-50 text-purple-600",
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-slate-500">
+          {title}
+        </p>
+
+        <div
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${colors[color]}`}
+        >
+          {icon}
+        </div>
+      </div>
+
+      <p className="mt-3 text-2xl font-bold text-slate-950">
+        {value}
+      </p>
+    </div>
+  )
 }

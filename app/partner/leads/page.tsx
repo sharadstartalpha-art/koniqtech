@@ -3,7 +3,7 @@ import Link from "next/link"
 import { auth } from "@/auth"
 import prisma from "@/shared/lib/prisma"
 import { redirect } from "next/navigation"
-
+import DeleteLeadButton from "./DeleteLeadButton"
 export const dynamic = "force-dynamic"
 
 type SearchParams = Promise<{
@@ -383,7 +383,7 @@ export default async function PartnerLeadsPage({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1000px] text-left text-sm">
+              <table className="w-full min-w-[1100px] text-left text-sm">
 
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -394,6 +394,7 @@ export default async function PartnerLeadsPage({
                     <th className="px-5 py-3">Assigned Member</th>
                     <th className="px-5 py-3">Status</th>
                     <th className="px-5 py-3">Created</th>
+                    <th className="px-5 py-3">Actions</th>
                   </tr>
                 </thead>
 
@@ -454,6 +455,21 @@ export default async function PartnerLeadsPage({
                       <td className="px-5 py-4 text-slate-500">
                         {new Date(lead.createdAt).toLocaleDateString("en-IN")}
                       </td>
+
+
+                      <td className="px-5 py-4">
+  <div className="flex items-center gap-2">
+    <Link
+      href={`/partner/leads/${lead.id}/edit`}
+      className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-600 transition hover:bg-blue-50"
+    >
+      Edit
+    </Link>
+
+    <DeleteLeadButton leadId={lead.id} />
+  </div>
+</td>
+
                     </tr>
                   ))}
                 </tbody>

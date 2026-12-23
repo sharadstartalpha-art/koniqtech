@@ -6782,7 +6782,7 @@ model PartnerAgreement {
 }
 
 model PartnerLead {
-  id                    String    @id @default(uuid())
+  id                    String                @id @default(uuid())
   partnerId             String
   assignedMemberId      String?
   companyName           String
@@ -6794,15 +6794,15 @@ model PartnerLead {
   city                  String?
   industry              String?
   source                String?
-  status                String    @default("new")
-  estimatedMonthlyValue Decimal?  @db.Decimal(12, 2)
-  currency              String    @default("USD")
-  notes                 String?   @db.Text
+  status                String                @default("new")
+  estimatedMonthlyValue Decimal?              @db.Decimal(12, 2)
+  currency              String                @default("USD")
+  notes                 String?               @db.Text
   convertedOrgId        String?
   convertedAt           DateTime?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-  activities PartnerLeadActivity[]
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  activities            PartnerLeadActivity[]
 
   partner        SalesPartner        @relation(fields: [partnerId], references: [id], onDelete: Cascade)
   assignedMember PartnerMember?      @relation("PartnerLeadOwner", fields: [assignedMemberId], references: [id], onDelete: SetNull)
@@ -6914,31 +6914,92 @@ model PartnerAccount {
   @@index([status])
 }
 
-
-
 model PartnerLeadActivity {
-  id                 String   @id @default(uuid())
-  partnerLeadId      String
-  createdByMemberId  String?
+  id                String  @id @default(uuid())
+  partnerLeadId     String
+  createdByMemberId String?
 
-  activityType String   @default("note")
+  activityType String @default("note")
   // call | email | whatsapp | meeting | follow_up | note
 
-  subject      String?
-  description  String?  @db.Text
+  subject     String?
+  description String? @db.Text
 
-  activityDate    DateTime @default(now())
-  nextFollowUpAt  DateTime?
+  activityDate   DateTime  @default(now())
+  nextFollowUpAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  lead PartnerLead @relation(fields: [partnerLeadId],references: [id],onDelete: Cascade)
+  lead PartnerLead @relation(fields: [partnerLeadId], references: [id], onDelete: Cascade)
 
-  createdBy PartnerMember? @relation("PartnerLeadActivityCreator",fields: [createdByMemberId],references: [id],onDelete: SetNull)
+  createdBy PartnerMember? @relation("PartnerLeadActivityCreator", fields: [createdByMemberId], references: [id], onDelete: SetNull)
 
   @@index([partnerLeadId])
   @@index([createdByMemberId])
   @@index([activityDate])
   @@index([nextFollowUpAt])
+}
+
+// =============================================================
+// Subscription & Billing models
+// =============================================================
+
+// =============================================================
+// COUNTRY-SPECIFIC SUBSCRIPTION PRICING
+// =============================================================
+
+model CountryPricing {
+  id String @id @default(uuid())
+
+  countryCode String @unique
+  countryName String
+
+  region String?
+
+  currency String @default("USD")
+
+  // Default gateway for this country.
+  // Examples: paypal, razorpay, stripe
+  paymentGateway String?
+
+  active Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  planPrices CountryPlanPrice[]
+
+  @@index([region])
+  @@index([active])
+  @@index([currency])
+}
+
+// =============================================================
+// COUNTRY-SPECIFIC PLAN PRICES
+// =============================================================
+
+model CountryPlanPrice {
+  id String @id @default(uuid())
+
+  countryPricingId String
+
+  plan SubscriptionPlan
+
+  billingCycle BillingCycle @default(monthly)
+
+  price Decimal @db.Decimal(12, 2)
+
+  currency String
+
+  active Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  countryPricing CountryPricing @relation(fields: [countryPricingId], references: [id], onDelete: Cascade)
+
+  @@unique([countryPricingId, plan, billingCycle])
+  @@index([plan])
+  @@index([active])
 }

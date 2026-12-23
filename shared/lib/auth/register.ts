@@ -11,8 +11,6 @@ import {
 import { prisma } from "@/shared/lib/prisma";
 import { hashPassword } from "@/shared/lib/auth/password";
 
-const TRIAL_DAYS = 3;
-
 export interface RegisterInput {
   fullName: string;
   companyName: string;
@@ -30,6 +28,9 @@ export interface RegisterInput {
   currency?: string;
   language?: string;
 
+  // Pricing is always reloaded and verified from the database.
+  countryCode: string;
+  billingCycle?: BillingCycle;
   plan?: SubscriptionPlan;
 }
 
@@ -47,6 +48,12 @@ export interface RegisterResult {
   slug: string;
 
   message: string;
+  subscriptionStatus: SubscriptionStatus;
+  trialDays: number;
+  paymentRequired: boolean;
+  currency: string;
+  amount: string;
+  paymentGateway: string | null;
 }
 
 export class RegisterError extends Error {
@@ -60,8 +67,6 @@ export class RegisterError extends Error {
 const DEFAULT_PLAN = SubscriptionPlan.starter;
 
 const DEFAULT_TIMEZONE = "UTC";
-
-const DEFAULT_CURRENCY = "USD";
 
 const DEFAULT_LANGUAGE = "en";
 
@@ -209,6 +214,81 @@ async function validateRegistrationInput(
 
 
 
+interface RegistrationPricing {
+  price: Prisma.Decimal;
+  currency: string;
+  paymentGateway: string | null;
+}
+
+async function resolveRegistrationPricing(
+  input: RegisterInput,
+  prepared: RegisterInput
+): Promise<{
+  pricing: RegistrationPricing;
+  trial: { start: Date; end: Date } | null;
+  trialDays: number;
+}> {
+  const countryCode = input.countryCode?.trim().toUpperCase();
+
+  if (!countryCode || !/^[A-Z]{2}$/.test(countryCode)) {
+    throw new RegisterError("Please select a valid country.");
+  }
+
+  const country = await prisma.countryPricing.findUnique({
+    where: { countryCode },
+    include: {
+      planPrices: {
+        where: {
+          plan: prepared.plan ?? DEFAULT_PLAN,
+          billingCycle: prepared.billingCycle ?? BillingCycle.monthly,
+          active: true,
+        },
+        take: 1,
+      },
+    },
+  });
+
+  if (!country || !country.active) {
+    throw new RegisterError(
+      "Registration is not currently available for this country."
+    );
+  }
+
+  const countryPlanPrice = country.planPrices[0];
+
+  if (!countryPlanPrice) {
+    throw new RegisterError(
+      "The selected plan and billing cycle are not available for this country."
+    );
+  }
+
+  const trialSettings = await prisma.trialSettings.findUnique({
+    where: { id: "global" },
+  });
+
+  const trialEnabled = trialSettings?.enabled ?? true;
+  const trialDays = trialSettings?.durationDays ?? 14;
+
+  let trial: { start: Date; end: Date } | null = null;
+
+  if (trialEnabled) {
+    const start = new Date();
+    const end = new Date(start);
+    end.setDate(end.getDate() + trialDays);
+    trial = { start, end };
+  }
+
+  return {
+    pricing: {
+      price: countryPlanPrice.price,
+      currency: countryPlanPrice.currency,
+      paymentGateway: country.paymentGateway,
+    },
+    trial,
+    trialDays: trialEnabled ? trialDays : 0,
+  };
+}
+
 async function createRegistration(
   ctx: RegistrationContext
 ): Promise<RegisterResult> {
@@ -233,13 +313,13 @@ async function createRegistration(
 
         timezone: ctx.prepared.timezone,
 
-        currency: ctx.prepared.currency,
+        currency: ctx.pricing.currency,
 
         language: ctx.prepared.language,
 
         usersLimit: DEFAULT_USER_LIMIT,
 
-        trialEndsAt: ctx.trial.end,
+        trialEndsAt: ctx.trial?.end ?? null,
       },
     });
 
@@ -305,23 +385,34 @@ async function createRegistration(
         data: {
           orgId: organization.id,
 
-          provider: "paypal",
+          // Gateway comes from the selected country's server-side setup.
+          provider: ctx.pricing.paymentGateway ?? "pending",
 
           plan: ctx.prepared.plan ?? DEFAULT_PLAN,
 
-          status: SubscriptionStatus.trial,
+          status: ctx.trial
+            ? SubscriptionStatus.trial
+            : SubscriptionStatus.pending,
 
-          billingCycle: BillingCycle.monthly,
+          billingCycle: ctx.prepared.billingCycle ?? BillingCycle.monthly,
 
-          amount: new Prisma.Decimal(0),
+          interval:
+            ctx.prepared.billingCycle === BillingCycle.quarterly
+              ? "quarter"
+              : ctx.prepared.billingCycle === BillingCycle.yearly
+                ? "year"
+                : "month",
 
-          currency:
-            ctx.prepared.currency ??
-            DEFAULT_CURRENCY,
+          // Store the real price snapshot; this does not authorize a charge.
+          amount: ctx.pricing.price,
 
-          trialStart: ctx.trial.start,
+          currency: ctx.pricing.currency,
 
-          trialEnd: ctx.trial.end,
+          trialStart: ctx.trial?.start ?? null,
+
+          trialEnd: ctx.trial?.end ?? null,
+
+          nextInvoiceDate: ctx.trial?.end ?? null,
 
           userLimit: DEFAULT_USER_LIMIT,
 
@@ -352,8 +443,21 @@ async function createRegistration(
 
       slug: organization.slug,
 
-      message:
-        "Account created successfully.",
+      message: ctx.trial
+        ? `Account created successfully. Your ${ctx.trialDays}-day free trial has started.`
+        : "Account created successfully. Complete payment to activate your subscription.",
+
+      subscriptionStatus: subscription.status,
+
+      trialDays: ctx.trialDays,
+
+      paymentRequired: !ctx.trial,
+
+      currency: ctx.pricing.currency,
+
+      amount: ctx.pricing.price.toString(),
+
+      paymentGateway: ctx.pricing.paymentGateway,
     };
   });
 }
@@ -519,19 +623,18 @@ function randomSuffix(length = 5) {
 }
 
 
-function getTrialDates() {
-  const start = new Date();
 
-  const end = new Date(start);
 
-  end.setDate(end.getDate() + TRIAL_DAYS);
+function validateBillingCycle(cycle: unknown): BillingCycle {
+  if (
+    typeof cycle !== "string" ||
+    !Object.values(BillingCycle).includes(cycle as BillingCycle)
+  ) {
+    throw new RegisterError("Please select a valid billing cycle.");
+  }
 
-  return {
-    start,
-    end,
-  };
+  return cycle as BillingCycle;
 }
-
 
 function validatePlan(plan: unknown): SubscriptionPlan {
   if (
@@ -566,10 +669,16 @@ function prepareInput(
       input.timezone ?? DEFAULT_TIMEZONE,
 
     currency:
-      input.currency ?? DEFAULT_CURRENCY,
+    input.currency ?? "USD",
 
     language:
       input.language ?? DEFAULT_LANGUAGE,
+
+    countryCode: input.countryCode?.trim().toUpperCase(),
+
+    billingCycle: validateBillingCycle(
+      input.billingCycle ?? BillingCycle.monthly
+    ),
 
     plan: validatePlan(input.plan ?? DEFAULT_PLAN),
   };
@@ -587,10 +696,14 @@ interface RegistrationContext {
 
   otpId: string;
 
+  pricing: RegistrationPricing;
+
   trial: {
     start: Date;
     end: Date;
-  };
+  } | null;
+
+  trialDays: number;
 }
 
 async function buildRegistrationContext(
@@ -600,6 +713,8 @@ async function buildRegistrationContext(
 const prepared = prepareInput(input);
   const validation =
     await validateRegistrationInput(prepared);
+
+  const resolved = await resolveRegistrationPricing(input, prepared);
 
   return {
     input,
@@ -612,6 +727,10 @@ const prepared = prepareInput(input);
 
     otpId: validation.otpRecord.id,
 
-    trial: getTrialDates(),
+    pricing: resolved.pricing,
+
+    trial: resolved.trial,
+
+    trialDays: resolved.trialDays,
   };
 }

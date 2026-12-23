@@ -1,4 +1,10 @@
-import { CRMType, Industry, SubscriptionPlan } from "@prisma/client";
+
+import {
+  BillingCycle,
+  CRMType,
+  Industry,
+  SubscriptionPlan,
+} from "@prisma/client";
 import { z } from "zod";
 
 export const registerSchema = z
@@ -34,31 +40,37 @@ export const registerSchema = z
 
     confirmPassword: z.string(),
 
-   otp: z.string().optional().default(""),
+    otp: z.string().optional().default(""),
 
     industry: z.nativeEnum(Industry),
-
     crmType: z.nativeEnum(CRMType),
 
-   phone: z.string().default(""),
+    phone: z.string().default(""),
+    website: z.string().default(""),
 
-website: z.string().default(""),
+    timezone: z.string().default("UTC"),
+    currency: z.string().default("USD"),
+    language: z.string().default("en"),
 
-timezone: z.string().default("UTC"),
+    countryCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{2}$/, "Please select a valid country."),
 
-currency: z.string().default("USD"),
+    billingCycle: z
+      .nativeEnum(BillingCycle)
+      .default(BillingCycle.monthly),
 
-language: z.string().default("en"),
-
-   plan: z
-  .nativeEnum(SubscriptionPlan)
-  .default(SubscriptionPlan.starter),
+    plan: z
+      .nativeEnum(SubscriptionPlan)
+      .default(SubscriptionPlan.starter),
 
     acceptTerms: z
-  .boolean()
-  .refine((value) => value === true, {
-    message: "You must accept the Terms & Privacy Policy.",
-  }),
+      .boolean()
+      .refine((value) => value === true, {
+        message: "You must accept the Terms & Privacy Policy.",
+      }),
   })
   .refine((data) => data.password === data.confirmPassword, {
     path: ["confirmPassword"],

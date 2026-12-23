@@ -1,7 +1,6 @@
 
 import Link from "next/link"
 import { notFound, redirect } from "next/navigation"
-import { Pencil } from "lucide-react"
 import {
   ArrowLeft,
   Building2,
@@ -17,13 +16,14 @@ import {
   MapPin,
   Briefcase,
   UserRound,
-  Clock3,
   ExternalLink,
+  Pencil,
 } from "lucide-react"
 
 import { auth } from "@/auth"
 import prisma from "@/shared/lib/prisma"
 import { revalidatePath } from "next/cache"
+
 export const dynamic = "force-dynamic"
 
 type PageProps = {
@@ -32,6 +32,9 @@ type PageProps = {
   }>
 }
 
+/* -------------------------------------------------------
+   SERVER ACTIONS
+------------------------------------------------------- */
 
 async function updatePartnerMember(formData: FormData) {
   "use server"
@@ -56,8 +59,13 @@ async function updatePartnerMember(formData: FormData) {
   }
 
   const partner = await prisma.salesPartner.findFirst({
-    where: { id: partnerId, orgId },
-    select: { id: true },
+    where: {
+      id: partnerId,
+      orgId,
+    },
+    select: {
+      id: true,
+    },
   })
 
   if (!partner) {
@@ -70,12 +78,20 @@ async function updatePartnerMember(formData: FormData) {
     }
 
     await prisma.partnerMember.updateMany({
-      where: { id: memberId, partnerId },
-      data: { memberRole },
+      where: {
+        id: memberId,
+        partnerId,
+      },
+      data: {
+        memberRole,
+      },
     })
   } else if (action === "deactivate" || action === "reactivate") {
     await prisma.partnerMember.updateMany({
-      where: { id: memberId, partnerId },
+      where: {
+        id: memberId,
+        partnerId,
+      },
       data: {
         status: action === "deactivate" ? "inactive" : "active",
       },
@@ -103,13 +119,22 @@ async function cancelPartnerInvitation(formData: FormData) {
   const partnerId = String(formData.get("partnerId") ?? "")
   const invitationId = String(formData.get("invitationId") ?? "")
 
+  if (!orgId || !partnerId || !invitationId) {
+    throw new Error("Invalid request")
+  }
+
   const partner = await prisma.salesPartner.findFirst({
-    where: { id: partnerId, orgId },
-    select: { id: true },
+    where: {
+      id: partnerId,
+      orgId,
+    },
+    select: {
+      id: true,
+    },
   })
 
-  if (!partner || !invitationId) {
-    throw new Error("Invalid request")
+  if (!partner) {
+    throw new Error("Partner not found")
   }
 
   await prisma.partnerInvitation.updateMany({
@@ -127,11 +152,11 @@ async function cancelPartnerInvitation(formData: FormData) {
   revalidatePath(`/admin/partners/${partnerId}`)
 }
 
+/* -------------------------------------------------------
+   PAGE
+------------------------------------------------------- */
 
-
-export default async function PartnerDetailPage({
-  params,
-}: PageProps) {
+export default async function PartnerDetailPage({ params }: PageProps) {
   const session = await auth()
 
   if (!session?.user) {
@@ -143,10 +168,7 @@ export default async function PartnerDetailPage({
     orgId?: unknown
   }
 
-  if (
-    String(user.role ?? "").trim().toLowerCase() !==
-    "super_admin"
-  ) {
+  if (String(user.role ?? "").trim().toLowerCase() !== "super_admin") {
     redirect("/admin/dashboard")
   }
 
@@ -176,6 +198,13 @@ export default async function PartnerDetailPage({
               email: true,
             },
           },
+          partnerAccount: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
         },
       },
 
@@ -184,11 +213,12 @@ export default async function PartnerDetailPage({
           createdAt: "desc",
         },
       },
+
       invitations: {
-  orderBy: {
-    createdAt: "desc",
-  },
-},
+        orderBy: {
+          createdAt: "desc",
+        },
+      },
 
       leads: {
         orderBy: {
@@ -197,11 +227,11 @@ export default async function PartnerDetailPage({
         take: 6,
       },
 
+      // Load all commission records so the summary is accurate.
       commissions: {
         orderBy: {
           createdAt: "desc",
         },
-        take: 100,
       },
 
       payouts: {
@@ -234,88 +264,73 @@ export default async function PartnerDetailPage({
 
   const pendingCommission = partner.commissions
     .filter((item) =>
-      ["pending", "approved", "payable"].includes(item.status)
+      ["pending", "approved", "payable"].includes(
+        item.status.toLowerCase()
+      )
     )
     .reduce((sum, item) => sum + Number(item.amount), 0)
 
   const paidCommission = partner.commissions
-    .filter((item) => item.status === "paid")
+    .filter((item) => item.status.toLowerCase() === "paid")
     .reduce((sum, item) => sum + Number(item.amount), 0)
 
   const latestAgreement = partner.agreements[0]
+  const currency = latestAgreement?.currency || "USD"
 
   return (
     <div className="space-y-6">
-
       {/* HEADER */}
-      
-{/* HEADER */}
-<div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
 
-  {/* LEFT: PAGE TITLE */}
-  <div className="min-w-0">
-    <Link
-      href="/admin/partners/list"
-      className="mb-3 inline-flex items-center gap-2 text-sm text-slate-500 hover:text-blue-600"
-    >
-      <ArrowLeft size={15} />
-      Back to All Partners
-    </Link>
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <Link
+            href="/admin/partners/list"
+            className="mb-3 inline-flex items-center gap-2 text-sm text-slate-500 hover:text-blue-600"
+          >
+            <ArrowLeft size={15} />
+            Back to All Partners
+          </Link>
 
-    <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-      Partner Profile
-    </h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+            Partner Profile
+          </h1>
 
-    <p className="mt-1 text-sm text-slate-500">
-      View partner information, agreements, sales activity and
-      commission details.
-    </p>
-  </div>
+          <p className="mt-1 text-sm text-slate-500">
+            View partner information, agreements, team members, sales activity
+            and commission details.
+          </p>
+        </div>
 
-  {/* RIGHT: ALL ACTIONS IN ONE LINE */}
-  <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link
+            href={`/admin/partners/${partner.id}/leads`}
+            className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Manage Partner Leads
+          </Link>
 
-    <Link
-      href={`/admin/partners/${partner.id}/leads`}
-      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700"
-    >
-      Manage Partner Leads
-    </Link>
+          <Link
+            href={`/admin/partners/${partner.id}/members`}
+            className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Manage Team
+          </Link>
 
-    <Link
-      href={`/admin/partners/${partner.id}/members`}
-      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
-    >
-      Manage Team
-    </Link>
+          <Link
+            href={`/admin/partners/${partner.id}/invitations`}
+            className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Manage Invitations
+          </Link>
 
-    <Link
-      href={`/admin/partners/${partner.id}/invitations`}
-      className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
-    >
-      Manage Invitations
-    </Link>
+          <StatusBadge status={partner.status} />
+        </div>
+      </div>
 
-    <StatusBadge status={partner.status} />
+      {/* PARTNER PROFILE */}
 
-    <Link
-      href="/admin/partners/list"
-      className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
-    >
-      <ArrowLeft size={15} />
-      Partners
-    </Link>
-
-  </div>
-
-</div>
-
-
-      {/* PROFILE CARD */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-
           <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
             {partner.partnerType === "agency" ||
             partner.partnerType === "company" ? (
@@ -326,7 +341,6 @@ export default async function PartnerDetailPage({
           </div>
 
           <div className="min-w-0 flex-1">
-
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-xl font-bold text-slate-950">
                 {partner.name}
@@ -344,7 +358,6 @@ export default async function PartnerDetailPage({
             )}
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-
               <ContactItem
                 icon={<Mail size={15} />}
                 value={partner.email || "Email not provided"}
@@ -358,9 +371,8 @@ export default async function PartnerDetailPage({
               <ContactItem
                 icon={<MapPin size={15} />}
                 value={
-                  [partner.city, partner.country]
-                    .filter(Boolean)
-                    .join(", ") || "Location not provided"
+                  [partner.city, partner.country].filter(Boolean).join(", ") ||
+                  "Location not provided"
                 }
               />
 
@@ -381,7 +393,6 @@ export default async function PartnerDetailPage({
                 icon={<Briefcase size={15} />}
                 value={`Partner ID: ${partner.id.slice(0, 8)}`}
               />
-
             </div>
           </div>
         </div>
@@ -397,12 +408,11 @@ export default async function PartnerDetailPage({
             </p>
           </div>
         )}
-
       </section>
 
       {/* STATISTICS */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Team Members"
           value={partner._count.members}
@@ -419,25 +429,23 @@ export default async function PartnerDetailPage({
 
         <StatCard
           title="Total Commissions"
-          value={formatMoney(totalCommission, partner.agreements[0]?.currency || "USD")}
+          value={formatMoney(totalCommission, currency)}
           icon={<CircleDollarSign size={19} />}
           color="green"
         />
 
         <StatCard
           title="Pending Commission"
-          value={formatMoney(pendingCommission, partner.agreements[0]?.currency || "USD")}
+          value={formatMoney(pendingCommission, currency)}
           icon={<Wallet size={19} />}
           color="orange"
         />
-
       </div>
 
-      {/* AGREEMENT */}
+      {/* COMMISSION AGREEMENT */}
+
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-
         <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
-
           <div>
             <h2 className="font-semibold text-slate-900">
               Commission Agreement
@@ -451,7 +459,6 @@ export default async function PartnerDetailPage({
           <div className="text-sm text-slate-500">
             {partner._count.agreements} agreement(s)
           </div>
-
         </div>
 
         {!latestAgreement ? (
@@ -462,7 +469,6 @@ export default async function PartnerDetailPage({
           />
         ) : (
           <div className="p-5">
-
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
               <div>
                 <h3 className="font-semibold text-slate-900">
@@ -478,7 +484,6 @@ export default async function PartnerDetailPage({
             </div>
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
               <AgreementValue
                 label="Lead Generation"
                 value={percentage(latestAgreement.leadGenerationPercent)}
@@ -548,7 +553,6 @@ export default async function PartnerDetailPage({
                     : "Not specified"
                 }
               />
-
             </div>
 
             {latestAgreement.notes && (
@@ -562,237 +566,289 @@ export default async function PartnerDetailPage({
                 </p>
               </div>
             )}
-
           </div>
         )}
-
       </section>
 
       {/* TEAM MEMBERS */}
-     {/* TEAM MEMBERS */}
-<section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
 
-  <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
-    <div>
-      <h2 className="font-semibold text-slate-900">
-        Partner Team Members
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Manage access, roles and membership status.
-      </p>
-    </div>
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <SectionHeader
+          title="Partner Team Members"
+          description="Manage access, roles and membership status."
+          action={
+            <Link
+              href={`/admin/partners/${partner.id}/members`}
+              className="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Manage Team
+            </Link>
+          }
+        />
 
-    <Link
-      href={`/admin/partners/${partner.id}/members`}
-      className="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
-    >
-      Manage Team
-    </Link>
-  </div>
+        {partner.members.length === 0 ? (
+          <EmptyState
+            icon={<Users size={22} />}
+            title="No team members"
+            description="Partner team members will appear here when accounts are linked."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="w-16 px-5 py-3 font-semibold">#</th>
+                  <th className="px-5 py-3 font-semibold">Member</th>
+                  <th className="px-5 py-3 font-semibold">Role</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                  <th className="px-5 py-3 font-semibold">Joined</th>
+                  <th className="px-5 py-3 font-semibold">Actions</th>
+                </tr>
+              </thead>
 
-  {partner.members.length === 0 ? (
-    <EmptyState
-      icon={<Users size={22} />}
-      title="No team members"
-      description="Partner team members will appear here when accounts are linked."
-    />
-  ) : (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[850px] text-left text-sm">
-        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr>
-            <th className="px-5 py-3">Member</th>
-            <th className="px-5 py-3">Role</th>
-            <th className="px-5 py-3">Status</th>
-            <th className="px-5 py-3">Joined</th>
-            <th className="px-5 py-3">Actions</th>
-          </tr>
-        </thead>
+              <tbody className="divide-y divide-slate-100">
+                {partner.members.map((member, index) => {
+                  const memberName =
+                    member.partnerAccount?.name ||
+                    member.user?.name ||
+                    "Unnamed member"
 
-        <tbody className="divide-y divide-slate-100">
-          {partner.members.map((member) => (
-            <tr key={member.id}>
-              <td className="px-5 py-4">
-                <div className="font-medium text-slate-900">
-                  {member.user?.name || "Unnamed member"}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {member.user?.email || "No user account linked"}
-                </div>
-              </td>
+                  const memberEmail =
+                    member.partnerAccount?.email ||
+                    member.user?.email ||
+                    "No email available"
 
-              <td className="px-5 py-4">
-                <form action={updatePartnerMember} className="flex items-center gap-2">
-                  <input type="hidden" name="partnerId" value={partner.id} />
-                  <input type="hidden" name="memberId" value={member.id} />
-                  <input type="hidden" name="action" value="role" />
+                  return (
+                    <tr key={member.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-4 text-slate-500">
+                        {index + 1}
+                      </td>
 
-                  <input
-                    name="memberRole"
-                    defaultValue={member.memberRole}
-                    maxLength={40}
-                    required
-                    className="w-32 rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-                  />
+                      <td className="px-5 py-4">
+                        <div className="font-medium text-slate-900">
+                          {memberName}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500">
+                          {memberEmail}
+                        </div>
+                      </td>
 
-                  <button
-                    type="submit"
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      <td className="px-5 py-4">
+                        <form
+                          action={updatePartnerMember}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="hidden"
+                            name="partnerId"
+                            value={partner.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="memberId"
+                            value={member.id}
+                          />
+                          <input type="hidden" name="action" value="role" />
+
+                          <input
+                            name="memberRole"
+                            defaultValue={member.memberRole}
+                            maxLength={40}
+                            required
+                            className="w-32 rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                          />
+
+                          <button
+                            type="submit"
+                            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <StatusBadge status={member.status} />
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {formatDate(member.createdAt)}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        {member.status.toLowerCase() === "active" ? (
+                          <form action={updatePartnerMember}>
+                            <input
+                              type="hidden"
+                              name="partnerId"
+                              value={partner.id}
+                            />
+                            <input
+                              type="hidden"
+                              name="memberId"
+                              value={member.id}
+                            />
+                            <input
+                              type="hidden"
+                              name="action"
+                              value="deactivate"
+                            />
+
+                            <button
+                              type="submit"
+                              className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+                            >
+                              Deactivate
+                            </button>
+                          </form>
+                        ) : (
+                          <form action={updatePartnerMember}>
+                            <input
+                              type="hidden"
+                              name="partnerId"
+                              value={partner.id}
+                            />
+                            <input
+                              type="hidden"
+                              name="memberId"
+                              value={member.id}
+                            />
+                            <input
+                              type="hidden"
+                              name="action"
+                              value="reactivate"
+                            />
+
+                            <button
+                              type="submit"
+                              className="rounded-lg border border-green-200 px-3 py-2 text-xs font-medium text-green-700 hover:bg-green-50"
+                            >
+                              Reactivate
+                            </button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* PARTNER INVITATIONS */}
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <SectionHeader
+          title="Partner Invitations"
+          description="Review invitations and cancel pending invitations."
+          action={
+            <Link
+              href={`/admin/partners/${partner.id}/invitations`}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Manage Invitations
+            </Link>
+          }
+        />
+
+        {partner.invitations.length === 0 ? (
+          <EmptyState
+            icon={<Mail size={22} />}
+            title="No invitations"
+            description="Partner invitations will appear here."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="w-16 px-5 py-3 font-semibold">#</th>
+                  <th className="px-5 py-3 font-semibold">Email</th>
+                  <th className="px-5 py-3 font-semibold">Role</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                  <th className="px-5 py-3 font-semibold">Expires</th>
+                  <th className="px-5 py-3 font-semibold">Action</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100">
+                {partner.invitations.map((invitation, index) => (
+                  <tr
+                    key={invitation.id}
+                    className="hover:bg-slate-50/70"
                   >
-                    Save
-                  </button>
-                </form>
-              </td>
+                    <td className="px-5 py-4 text-slate-500">
+                      {index + 1}
+                    </td>
 
-              <td className="px-5 py-4">
-                <StatusBadge status={member.status} />
-              </td>
+                    <td className="px-5 py-4 font-medium text-slate-900">
+                      {invitation.email}
+                    </td>
 
-              <td className="px-5 py-4 text-slate-600">
-                {formatDate(member.createdAt)}
-              </td>
+                    <td className="px-5 py-4 capitalize text-slate-600">
+                      {invitation.memberRole}
+                    </td>
 
-              <td className="px-5 py-4">
-                {member.status.toLowerCase() === "active" ? (
-                  <form action={updatePartnerMember}>
-                    <input type="hidden" name="partnerId" value={partner.id} />
-                    <input type="hidden" name="memberId" value={member.id} />
-                    <input type="hidden" name="action" value="deactivate" />
+                    <td className="px-5 py-4">
+                      <StatusBadge status={invitation.status} />
+                    </td>
 
-                    <button
-                      type="submit"
-                      className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      Deactivate
-                    </button>
-                  </form>
-                ) : (
-                  <form action={updatePartnerMember}>
-                    <input type="hidden" name="partnerId" value={partner.id} />
-                    <input type="hidden" name="memberId" value={member.id} />
-                    <input type="hidden" name="action" value="reactivate" />
+                    <td className="px-5 py-4 text-slate-600">
+                      {formatDate(invitation.expiresAt)}
+                    </td>
 
-                    <button
-                      type="submit"
-                      className="rounded-lg border border-green-200 px-3 py-2 text-xs font-medium text-green-700 hover:bg-green-50"
-                    >
-                      Reactivate
-                    </button>
-                  </form>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )}
-</section>
+                    <td className="px-5 py-4">
+                      {invitation.status === "pending" ? (
+                        <form action={cancelPartnerInvitation}>
+                          <input
+                            type="hidden"
+                            name="partnerId"
+                            value={partner.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="invitationId"
+                            value={invitation.id}
+                          />
 
-
-
-{/* PARTNER INVITATIONS */}
-<section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-
-  <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
-    <div>
-      <h2 className="font-semibold text-slate-900">
-        Partner Invitations
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Review invitations and cancel pending invitations.
-      </p>
-    </div>
-
-    <Link
-      href={`/admin/partners/${partner.id}/invitations`}
-      className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-    >
-      Manage Invitations
-    </Link>
-  </div>
-
-  {partner.invitations.length === 0 ? (
-    <EmptyState
-      icon={<Mail size={22} />}
-      title="No invitations"
-      description="Partner invitations will appear here."
-    />
-  ) : (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[650px] text-left text-sm">
-        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr>
-            <th className="px-5 py-3">Email</th>
-            <th className="px-5 py-3">Role</th>
-            <th className="px-5 py-3">Status</th>
-            <th className="px-5 py-3">Expires</th>
-            <th className="px-5 py-3">Action</th>
-          </tr>
-        </thead>
-
-        <tbody className="divide-y divide-slate-100">
-          {partner.invitations.map((invitation) => (
-            <tr key={invitation.id}>
-              <td className="px-5 py-4 font-medium text-slate-900">
-                {invitation.email}
-              </td>
-
-              <td className="px-5 py-4 capitalize text-slate-600">
-                {invitation.memberRole}
-              </td>
-
-              <td className="px-5 py-4">
-                <StatusBadge status={invitation.status} />
-              </td>
-
-              <td className="px-5 py-4 text-slate-600">
-                {formatDate(invitation.expiresAt)}
-              </td>
-
-              <td className="px-5 py-4">
-                {invitation.status === "pending" ? (
-                  <form
-                    action={cancelPartnerInvitation}
-                   
-                  >
-                    <input type="hidden" name="partnerId" value={partner.id} />
-                    <input
-                      type="hidden"
-                      name="invitationId"
-                      value={invitation.id}
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      Cancel invitation
-                    </button>
-                  </form>
-                ) : (
-                  <span className="text-xs text-slate-400">No action</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )}
-</section>
+                          <button
+                            type="submit"
+                            className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+                          >
+                            Cancel Invitation
+                          </button>
+                        </form>
+                      ) : (
+                        <span className="text-xs text-slate-400">
+                          No action
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* RECENT LEADS */}
+
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-
-        <div className="border-b border-slate-200 p-5">
-          <h2 className="font-semibold text-slate-900">
-            Recent Partner Leads
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Latest prospects submitted by this partner.
-          </p>
-        </div>
+        <SectionHeader
+          title="Recent Partner Leads"
+          description="Latest prospects submitted by this partner."
+          action={
+            <Link
+              href={`/admin/partners/${partner.id}/leads`}
+              className="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              View All Leads
+            </Link>
+          }
+        />
 
         {partner.leads.length === 0 ? (
           <EmptyState
@@ -802,10 +858,10 @@ export default async function PartnerDetailPage({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[650px] text-left text-sm">
-
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <table className="w-full min-w-[750px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
+                  <th className="w-16 px-5 py-3 font-semibold">#</th>
                   <th className="px-5 py-3 font-semibold">Company</th>
                   <th className="px-5 py-3 font-semibold">Contact</th>
                   <th className="px-5 py-3 font-semibold">Country</th>
@@ -815,8 +871,12 @@ export default async function PartnerDetailPage({
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {partner.leads.map((lead) => (
-                  <tr key={lead.id}>
+                {partner.leads.map((lead, index) => (
+                  <tr key={lead.id} className="hover:bg-slate-50/70">
+                    <td className="px-5 py-4 text-slate-500">
+                      {index + 1}
+                    </td>
+
                     <td className="px-5 py-4 font-medium text-slate-900">
                       {lead.companyName}
                     </td>
@@ -842,66 +902,51 @@ export default async function PartnerDetailPage({
                   </tr>
                 ))}
               </tbody>
-
             </table>
           </div>
         )}
-
       </section>
 
-      {/* COMMISSIONS */}
+      {/* COMMISSION SUMMARY */}
+
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-
-        <div className="border-b border-slate-200 p-5">
-          <h2 className="font-semibold text-slate-900">
-            Commission Summary
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Recorded commission amounts and payment status.
-          </p>
-        </div>
+        <SectionHeader
+          title="Commission Summary"
+          description="Recorded commission amounts and payment status."
+        />
 
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
-
           <AmountCard
             title="Total Recorded"
             amount={totalCommission}
-            currency={partner.agreements[0]?.currency || "USD"}
+            currency={currency}
           />
 
           <AmountCard
             title="Pending / Approved / Payable"
             amount={pendingCommission}
-            currency={partner.agreements[0]?.currency || "USD"}
+            currency={currency}
           />
 
           <AmountCard
             title="Paid"
             amount={paidCommission}
-            currency={partner.agreements[0]?.currency || "USD"}
+            currency={currency}
           />
-
         </div>
 
         <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-          Summary is calculated from the latest 100 commission records.
+          Summary is calculated from all commission records for this partner.
         </div>
-
       </section>
 
       {/* RECENT PAYOUTS */}
+
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-
-        <div className="border-b border-slate-200 p-5">
-          <h2 className="font-semibold text-slate-900">
-            Recent Payouts
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Recent partner payment requests and payout records.
-          </p>
-        </div>
+        <SectionHeader
+          title="Recent Payouts"
+          description="Recent partner payment requests and payout records."
+        />
 
         {partner.payouts.length === 0 ? (
           <EmptyState
@@ -911,10 +956,10 @@ export default async function PartnerDetailPage({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[550px] text-left text-sm">
-
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <table className="w-full min-w-[700px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
+                  <th className="w-16 px-5 py-3 font-semibold">#</th>
                   <th className="px-5 py-3 font-semibold">Amount</th>
                   <th className="px-5 py-3 font-semibold">Method</th>
                   <th className="px-5 py-3 font-semibold">Reference</th>
@@ -924,8 +969,12 @@ export default async function PartnerDetailPage({
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {partner.payouts.map((payout) => (
-                  <tr key={payout.id}>
+                {partner.payouts.map((payout, index) => (
+                  <tr key={payout.id} className="hover:bg-slate-50/70">
+                    <td className="px-5 py-4 text-slate-500">
+                      {index + 1}
+                    </td>
+
                     <td className="px-5 py-4 font-semibold text-slate-900">
                       {formatMoney(Number(payout.amount), payout.currency)}
                     </td>
@@ -948,48 +997,40 @@ export default async function PartnerDetailPage({
                   </tr>
                 ))}
               </tbody>
-
             </table>
           </div>
         )}
 
+        <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+          Showing the latest {partner.payouts.length} payout record(s).
+        </div>
       </section>
 
-      {/* FOOTER */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+      {/* FOOTER ACTIONS */}
 
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-xs text-slate-500">
           Last updated: {formatDate(partner.updatedAt)}
         </div>
 
-
-
-<Link
-  href={`/admin/partners/${partner.id}/leads`}
-  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
->
-  Manage Partner Leads
-</Link>
-
-
-
-           <Link
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
             href={`/admin/partners/${partner.id}/edit`}
             className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
-              >
-             <Pencil size={15} />
+          >
+            <Pencil size={15} />
             Edit Partner
-            </Link>
-        <Link
-          href="/admin/partners/list"
-          className="inline-flex items-center gap-2 text-sm font-medium text-blue-600 hover:text-blue-700"
-        >
-          <ArrowLeft size={15} />
-          Back to Partner Directory
-        </Link>
+          </Link>
 
+          <Link
+            href="/admin/partners/list"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft size={15} />
+            Back to Partners
+          </Link>
+        </div>
       </div>
-
     </div>
   )
 }
@@ -997,6 +1038,27 @@ export default async function PartnerDetailPage({
 /* -------------------------------------------------------
    COMPONENTS
 ------------------------------------------------------- */
+
+function SectionHeader({
+  title,
+  description,
+  action,
+}: {
+  title: string
+  description: string
+  action?: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
+      <div>
+        <h2 className="font-semibold text-slate-900">{title}</h2>
+        <p className="mt-1 text-sm text-slate-500">{description}</p>
+      </div>
+
+      {action}
+    </div>
+  )
+}
 
 function StatCard({
   title,
@@ -1021,7 +1083,9 @@ function StatCard({
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-slate-500">{title}</p>
 
-        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${colors[color]}`}>
+        <div
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${colors[color]}`}
+        >
           {icon}
         </div>
       </div>
@@ -1052,9 +1116,10 @@ function ContactItem({
 
   if (!href) return content
 
-  const safeHref = href.startsWith("https://") || href.startsWith("http://")
-    ? href
-    : `https://${href}`
+  const safeHref =
+    href.startsWith("https://") || href.startsWith("http://")
+      ? href
+      : `https://${href}`
 
   return (
     <a
@@ -1109,6 +1174,8 @@ function AmountCard({
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const normalizedStatus = status.toLowerCase()
+
   const styles: Record<string, string> = {
     active: "bg-green-50 text-green-700",
     pending: "bg-amber-50 text-amber-700",
@@ -1121,16 +1188,22 @@ function StatusBadge({ status }: { status: string }) {
     terminated: "bg-slate-100 text-slate-600",
     expired: "bg-slate-100 text-slate-600",
     cancelled: "bg-slate-100 text-slate-600",
+    revoked: "bg-slate-100 text-slate-600",
     inactive: "bg-slate-100 text-slate-600",
     processing: "bg-blue-50 text-blue-700",
     failed: "bg-red-50 text-red-700",
     scheduled: "bg-blue-50 text-blue-700",
+    converted: "bg-green-50 text-green-700",
+    contacted: "bg-blue-50 text-blue-700",
+    qualified: "bg-indigo-50 text-indigo-700",
+    new: "bg-sky-50 text-sky-700",
+    lost: "bg-red-50 text-red-700",
   }
 
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ${
-        styles[status] ?? "bg-slate-100 text-slate-600"
+      className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium capitalize ${
+        styles[normalizedStatus] ?? "bg-slate-100 text-slate-600"
       }`}
     >
       {status.replaceAll("_", " ")}
@@ -1155,9 +1228,7 @@ function EmptyState({
 
       <h3 className="font-semibold text-slate-900">{title}</h3>
 
-      <p className="mt-1 text-sm text-slate-500">
-        {description}
-      </p>
+      <p className="mt-1 text-sm text-slate-500">{description}</p>
     </div>
   )
 }
@@ -1175,11 +1246,15 @@ function formatDate(value: Date) {
 }
 
 function formatMoney(amount: number, currency: string) {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-  }).format(amount)
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`
+  }
 }
 
 function percentage(value: unknown) {

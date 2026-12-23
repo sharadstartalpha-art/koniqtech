@@ -43,13 +43,17 @@ export const registerSchema = z
     otp: z.string().optional().default(""),
 
     industry: z.nativeEnum(Industry),
+
     crmType: z.nativeEnum(CRMType),
 
     phone: z.string().default(""),
+
     website: z.string().default(""),
 
     timezone: z.string().default("UTC"),
+
     currency: z.string().default("USD"),
+
     language: z.string().default("en"),
 
     countryCode: z
@@ -72,10 +76,13 @@ export const registerSchema = z
         message: "You must accept the Terms & Privacy Policy.",
       }),
   })
-  .refine((data) => data.password === data.confirmPassword, {
-    path: ["confirmPassword"],
-    message: "Passwords do not match.",
-  });
+  .refine(
+    (data) => data.password === data.confirmPassword,
+    {
+      path: ["confirmPassword"],
+      message: "Passwords do not match.",
+    }
+  );
 
 export type RegisterSchema = z.input<typeof registerSchema>;
 

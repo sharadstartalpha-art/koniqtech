@@ -18,7 +18,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 
-import { Industry, CRMType } from "@prisma/client";
+import { Industry, CRMType, BillingCycle, SubscriptionPlan } from "@prisma/client";
 
 import LoadingButton from "@/components/auth/LoadingButton";
 import FormInput from "@/components/auth/FormInput";
@@ -53,6 +53,30 @@ export default function RegisterForm() {
 
   const [apiSuccess, setApiSuccess] =
     useState<string>("");
+
+  type RegistrationCountry = {
+    countryCode: string;
+    countryName: string;
+    region: string;
+    currency: string;
+    paymentGateway: string | null;
+    planPrices: {
+      plan: SubscriptionPlan;
+      billingCycle: BillingCycle;
+      price: string | number;
+      currency: string;
+    }[];
+  };
+
+  const [countries, setCountries] = useState<RegistrationCountry[]>([]);
+  const [trialSettings, setTrialSettings] = useState({
+    enabled: true,
+    durationDays: 14,
+  });
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState("");
+
+
 
   const {
     register,
@@ -97,7 +121,11 @@ export default function RegisterForm() {
 
       language: "en",
 
-      plan: "professional",
+      countryCode: "",
+
+      billingCycle: BillingCycle.monthly,
+
+      plan: SubscriptionPlan.professional,
 
       acceptTerms: false,
     },
@@ -107,10 +135,100 @@ export default function RegisterForm() {
 
   const industry = watch("industry");
   const selectedPlan = watch("plan");
+  const selectedCountryCode = watch("countryCode");
+  const selectedBillingCycle = watch("billingCycle");
+  const selectedCountry = countries.find(
+    (country) => country.countryCode === selectedCountryCode
+  );
+  const availableCycles = Array.from(
+    new Set(selectedCountry?.planPrices.map((item) => item.billingCycle) ?? [])
+  );
 
   const otp = watch("otp") ?? "";
 
  
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadRegistrationOptions() {
+      try {
+        setOptionsLoading(true);
+        setOptionsError("");
+        const response = await fetch("/api/auth/registration-options", {
+          cache: "no-store",
+        });
+        const result = await response.json();
+
+        if (!response.ok || !result?.success || !Array.isArray(result.countries)) {
+          throw new Error(result?.message ?? "Unable to load registration options.");
+        }
+
+        if (cancelled) return;
+
+        const activeCountries = result.countries as RegistrationCountry[];
+        setCountries(activeCountries);
+        setTrialSettings({
+          enabled: Boolean(result.trial?.enabled),
+          durationDays: Number(result.trial?.durationDays ?? 14),
+        });
+
+        const firstPricedCountry = activeCountries.find(
+          (country) => country.planPrices?.length > 0
+        );
+
+        if (firstPricedCountry) {
+          setValue("countryCode", firstPricedCountry.countryCode, {
+            shouldValidate: true,
+          });
+          setValue("currency", firstPricedCountry.currency);
+          const firstCycle = firstPricedCountry.planPrices[0].billingCycle;
+          setValue("billingCycle", firstCycle);
+          const matchingPlan = firstPricedCountry.planPrices.find(
+            (item) => item.plan === selectedPlan && item.billingCycle === firstCycle
+          ) ?? firstPricedCountry.planPrices[0];
+          setValue("plan", matchingPlan.plan);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setOptionsError(
+            error instanceof Error ? error.message : "Unable to load registration options."
+          );
+        }
+      } finally {
+        if (!cancelled) setOptionsLoading(false);
+      }
+    }
+
+    loadRegistrationOptions();
+    return () => {
+      cancelled = true;
+    };
+  }, [setValue]);
+
+  useEffect(() => {
+    if (!selectedCountry) return;
+
+    setValue("currency", selectedCountry.currency);
+    const cycleStillAvailable = selectedCountry.planPrices.some(
+      (item) => item.billingCycle === selectedBillingCycle
+    );
+    if (!cycleStillAvailable && selectedCountry.planPrices.length > 0) {
+      setValue("billingCycle", selectedCountry.planPrices[0].billingCycle);
+    }
+
+    const currentPlanAvailable = selectedCountry.planPrices.some(
+      (item) =>
+        item.plan === selectedPlan &&
+        item.billingCycle === selectedBillingCycle
+    );
+    if (!currentPlanAvailable && selectedCountry.planPrices.length > 0) {
+      const replacement = selectedCountry.planPrices.find(
+        (item) => item.billingCycle === selectedBillingCycle
+      ) ?? selectedCountry.planPrices[0];
+      setValue("plan", replacement.plan);
+    }
+  }, [selectedCountryCode, selectedCountry, selectedBillingCycle, selectedPlan, setValue]);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -139,6 +257,9 @@ export default function RegisterForm() {
   "confirmPassword",
   "industry",
   "crmType",
+  "countryCode",
+  "billingCycle",
+  "plan",
   "acceptTerms",
 ]);
 
@@ -252,7 +373,11 @@ if (!valid) {
         return;
       }
 
-      setApiSuccess("Your 3-day free trial is ready!");
+      setApiSuccess(
+        trialSettings.enabled
+          ? `Your ${trialSettings.durationDays}-day free trial is ready!`
+          : "Your account has been created. Subscription activation is pending payment."
+      );
       setStep(3);
       setTimeout(() => router.replace("/dashboard"), 1000);
 
@@ -442,98 +567,174 @@ if (!valid) {
 
 
 
-        {/* PLAN SELECTION */}
-        <div className="space-y-3">
+        {/* COUNTRY, BILLING CYCLE AND DATABASE-DRIVEN PLAN PRICING */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
           <div>
             <h3 className="text-lg font-semibold text-slate-900">
-              Choose Your Plan
+              Choose Your Subscription
             </h3>
             <p className="mt-1 text-sm text-slate-500">
-              Select a plan to start your 3-day free trial.
-              No payment is required to begin.
+              Prices and available billing cycles are loaded from KoniqTech billing settings.
             </p>
           </div>
 
-          {[
-            {
-              id: "starter",
-              name: "Starter",
-              price: "$99",
-              description: "Core CRM features",
-              detail: "No AI features",
-            },
-            {
-              id: "professional",
-              name: "Professional",
-              price: "$199",
-              description: "Full CRM features",
-              detail: "One business location",
-            },
-            {
-              id: "enterprise",
-              name: "Enterprise",
-              price: "$499",
-              description: "Advanced business operations",
-              detail: "Multiple business locations",
-            },
-          ].map((plan) => {
-            const isSelected = selectedPlan === plan.id;
+          {optionsLoading && (
+            <p className="text-sm text-slate-500">Loading countries and subscription prices...</p>
+          )}
+          {optionsError && (
+            <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{optionsError}</p>
+          )}
 
-            return (
-              <button
-                key={plan.id}
-                type="button"
-                onClick={() =>
-                  setValue(
-                    "plan",
-                    plan.id as RegisterSchema["plan"],
-                    { shouldValidate: true }
-                  )
+          <div className="space-y-2">
+            <label htmlFor="registration-country" className="text-sm font-semibold text-slate-700">
+              Country
+            </label>
+            <select
+              id="registration-country"
+              value={selectedCountryCode}
+              onChange={(event) => {
+                const country = countries.find((item) => item.countryCode === event.target.value);
+                setValue("countryCode", event.target.value, { shouldValidate: true });
+                if (country) {
+                  setValue("currency", country.currency);
+                  if (country.planPrices.length > 0) {
+                    setValue("billingCycle", country.planPrices[0].billingCycle);
+                    setValue("plan", country.planPrices[0].plan);
+                  }
                 }
-                className={`w-full rounded-2xl border-2 p-4 text-left transition ${
-                  isSelected
-                    ? "border-orange-500 bg-orange-50"
-                    : "border-slate-200 bg-white hover:border-orange-300"
-                }`}
-                aria-pressed={isSelected}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      {plan.name}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-600">
-                      {plan.description}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {plan.detail}
-                    </p>
-                  </div>
+              }}
+              disabled={optionsLoading}
+              className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
+            >
+              <option value="">Select your country</option>
+              {countries.map((country) => (
+                <option key={country.countryCode} value={country.countryCode}>
+                  {country.countryName}
+                </option>
+              ))}
+            </select>
+            {errors.countryCode && (
+              <p className="text-sm text-red-600">{errors.countryCode.message}</p>
+            )}
+          </div>
 
-                  <div className="text-right">
-                    <p className="text-xl font-bold text-slate-900">
-                      {plan.price}
-                    </p>
-                    <p className="text-xs text-slate-500">/month</p>
-                  </div>
-                </div>
-
-                <p
-                  className={`mt-3 text-sm font-medium ${
-                    isSelected
-                      ? "text-orange-700"
-                      : "text-slate-500"
-                  }`}
-                >
-                  {isSelected ? "✓ Selected" : "Select plan"}
+          {selectedCountry && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-slate-600">
+                  Currency: <strong>{selectedCountry.currency}</strong>
                 </p>
-              </button>
-            );
-          })}
+                {selectedCountry.paymentGateway ? (
+                  <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
+                    {selectedCountry.paymentGateway.toUpperCase()} available
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+                    Payments coming soon
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="billing-cycle" className="text-sm font-semibold text-slate-700">
+                  Billing cycle
+                </label>
+                <select
+                  id="billing-cycle"
+                  value={selectedBillingCycle}
+                  onChange={(event) =>
+                    setValue("billingCycle", event.target.value as BillingCycle, {
+                      shouldValidate: true,
+                    })
+                  }
+                  disabled={availableCycles.length === 0}
+                  className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
+                >
+                  {availableCycles.map((cycle) => (
+                    <option key={cycle} value={cycle}>
+                      {cycle.charAt(0).toUpperCase() + cycle.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedCountry.planPrices.length === 0 ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                  Subscription prices have not been configured for {selectedCountry.countryName} yet.
+                  Please contact KoniqTech or select another country.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm font-semibold text-slate-700">Select a plan</p>
+                  {(["starter", "professional", "enterprise"] as SubscriptionPlan[]).map((plan) => {
+                    const price = selectedCountry.planPrices.find(
+                      (item) => item.plan === plan && item.billingCycle === selectedBillingCycle
+                    );
+                    if (!price) return null;
+
+                    const labels: Record<SubscriptionPlan, { name: string; description: string }> = {
+                      starter: { name: "Starter", description: "Core CRM features" },
+                      professional: { name: "Professional", description: "Full CRM features" },
+                      enterprise: { name: "Enterprise", description: "Advanced business operations" },
+                    };
+
+                    const isSelected = selectedPlan === plan;
+                    const amount = Number(price.price);
+                    const formattedPrice = new Intl.NumberFormat(undefined, {
+                      style: "currency",
+                      currency: price.currency,
+                      maximumFractionDigits: 2,
+                    }).format(amount);
+
+                    return (
+                      <button
+                        key={plan}
+                        type="button"
+                        onClick={() => setValue("plan", plan, { shouldValidate: true })}
+                        className={`w-full rounded-2xl border-2 p-4 text-left transition ${
+                          isSelected
+                            ? "border-orange-500 bg-orange-50"
+                            : "border-slate-200 bg-white hover:border-orange-300"
+                        }`}
+                        aria-pressed={isSelected}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="font-semibold text-slate-900">{labels[plan].name}</p>
+                            <p className="mt-1 text-sm text-slate-600">{labels[plan].description}</p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xl font-bold text-slate-900">{formattedPrice}</p>
+                            <p className="text-xs text-slate-500">/{selectedBillingCycle}</p>
+                          </div>
+                        </div>
+                        <p className={`mt-3 text-sm font-medium ${isSelected ? "text-orange-700" : "text-slate-500"}`}>
+                          {isSelected ? "✓ Selected" : "Select plan"}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {trialSettings.enabled ? (
+                <p className="rounded-xl bg-green-50 p-3 text-sm text-green-800">
+                  Start with a {trialSettings.durationDays}-day free trial. No payment is required to begin.
+                </p>
+              ) : (
+                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+                  Free trials are currently disabled. Your account will be created with subscription payment pending.
+                </p>
+              )}
+
+              {selectedCountry.countryCode === "IN" && (
+                <p className="text-xs text-slate-500">
+                  Online payments for India are coming soon. Your registration can still be submitted when a trial is enabled.
+                </p>
+              )}
+            </>
+          )}
         </div>
-
-
-
 
         <div className="space-y-3">
 
@@ -605,7 +806,16 @@ if (!valid) {
 
        <button
   type="submit"
-  className="w-full rounded-xl bg-red-600 p-4 text-white"
+  disabled={
+    optionsLoading ||
+    !selectedCountry ||
+    !selectedCountry.planPrices.some(
+      (item) =>
+        item.plan === selectedPlan &&
+        item.billingCycle === selectedBillingCycle
+    )
+  }
+  className="w-full rounded-xl bg-red-600 p-4 text-white disabled:cursor-not-allowed disabled:opacity-50"
 >
   Continue
 </button>
@@ -734,8 +944,10 @@ if (!valid) {
 
           <p className="mx-auto max-w-lg text-slate-600">
             Your workspace has been created successfully.
-            Your 3-day free trial is ready. We're taking you
-            directly to your CRM dashboard.
+            {trialSettings.enabled
+              ? `Your ${trialSettings.durationDays}-day free trial is ready.`
+              : "Your account has been created. Subscription activation is pending payment."}
+            {" "}We're taking you directly to your CRM dashboard.
           </p>
 
         </div>
@@ -772,7 +984,7 @@ if (!valid) {
               <CheckCircle2 className="h-6 w-6 text-green-600" />
 
               <span className="font-medium text-slate-800">
-                Trial Activated
+                {trialSettings.enabled ? "Trial Activated" : "Subscription Pending Payment"}
               </span>
             </div>
 

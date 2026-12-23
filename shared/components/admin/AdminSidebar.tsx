@@ -187,61 +187,44 @@ export default function AdminSidebar() {
   )
 }, [expanded, expandedLoaded])
 
-  /* ========================================================
+ 
+
+    /* ========================================================
      LOAD LOCAL STORAGE
   ======================================================== */
 
   useEffect(() => {
-
-    const savedExpanded =
-      localStorage.getItem(
-        "admin-sidebar-expanded"
-      )
+    const savedExpanded = localStorage.getItem(
+      "admin-sidebar-expanded"
+    )
 
     if (savedExpanded) {
-
       try {
-
-        setExpanded(
-          JSON.parse(
-            savedExpanded
-          )
-        )
-
+        setExpanded(JSON.parse(savedExpanded))
       } catch {
         // Ignore invalid local storage
       }
-
     }
 
-    const savedSearch =
-      localStorage.getItem(
-        "admin-sidebar-search"
-      )
+    const savedSearch = localStorage.getItem(
+      "admin-sidebar-search"
+    )
 
     if (savedSearch) {
-
-      setSearch(
-        savedSearch
-      )
-
+      setSearch(savedSearch)
     }
 
-    const savedCollapsed =
-      localStorage.getItem(
-        "admin-sidebar-collapsed"
-      )
+    const savedCollapsed = localStorage.getItem(
+      "admin-sidebar-collapsed"
+    )
 
     if (savedCollapsed) {
-
-      setCollapsed(
-        savedCollapsed === "true"
-      )
-
+      setCollapsed(savedCollapsed === "true")
     }
 
-  }, []),
-  setExpandedLoaded(true)
+    // Mark loading complete only after saved state is restored.
+    setExpandedLoaded(true)
+  }, [])
 
   /* ========================================================
      SAVE COLLAPSED STATE

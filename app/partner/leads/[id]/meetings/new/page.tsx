@@ -27,18 +27,68 @@ async function scheduleMeeting(formData: FormData) {
     redirect("/login")
   }
 
-  const leadId = String(formData.get("leadId") || "")
- const meetingDateInput = String(formData.get("meetingDate") || "")
-const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
+  const leadId = String(formData.get("leadId") || "").trim()
 
+  // Read date and time separately from the form.
+  const meetingDateInput = String(
+    formData.get("meetingDate") || ""
+  ).trim()
 
-  const durationInput = String(formData.get("durationMinutes") || "")
-  const meetingType = String(formData.get("meetingType") || "demo")
-  const meetingLink = String(formData.get("meetingLink") || "").trim()
-  const hostName = String(formData.get("hostName") || "").trim()
-  const hostEmail = String(formData.get("hostEmail") || "").trim()
-  const notes = String(formData.get("notes") || "").trim()
+  const meetingTimeInput = String(
+    formData.get("meetingTimeDisplay") || ""
+  ).trim()
 
+  if (!leadId || !meetingDateInput || !meetingTimeInput) {
+    throw new Error("Please select the meeting date and time.")
+  }
+
+  // Validate date and time formats.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDateInput)) {
+    throw new Error("Invalid meeting date.")
+  }
+
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(meetingTimeInput)) {
+    throw new Error("Invalid meeting time.")
+  }
+
+  // Convert India Standard Time (UTC+05:30) to UTC.
+  const meetingDate = new Date(
+    `${meetingDateInput}T${meetingTimeInput}:00+05:30`
+  )
+
+  if (Number.isNaN(meetingDate.getTime())) {
+    throw new Error("Invalid meeting date and time.")
+  }
+
+  if (meetingDate <= new Date()) {
+    throw new Error("Please select a future meeting date and time.")
+  }
+
+  const durationInput = String(
+    formData.get("durationMinutes") || ""
+  ).trim()
+
+  const meetingType = String(
+    formData.get("meetingType") || "demo"
+  ).trim()
+
+  const meetingLink = String(
+    formData.get("meetingLink") || ""
+  ).trim()
+
+  const hostName = String(
+    formData.get("hostName") || ""
+  ).trim()
+
+  const hostEmail = String(
+    formData.get("hostEmail") || ""
+  ).trim()
+
+  const notes = String(
+    formData.get("notes") || ""
+  ).trim()
+
+  // Verify partner membership.
   const membership = await prisma.partnerMember.findFirst({
     where: {
       id: partnerMemberId,
@@ -55,6 +105,7 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
     redirect("/login")
   }
 
+  // Verify that the lead belongs to this partner.
   const lead = await prisma.partnerLead.findFirst({
     where: {
       id: leadId,
@@ -69,22 +120,7 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
     notFound()
   }
 
-  if (!meetingDateInput) {
-    throw new Error("Please select a meeting date and time.")
-  }
-
-  // datetime-local input is submitted without a timezone.
-  // This implementation interprets the entered time as India time.
-  const meetingDate = new Date(`${meetingDateInput}:00+05:30`)
-
-  if (Number.isNaN(meetingDate.getTime())) {
-    throw new Error("Invalid meeting date and time.")
-  }
-
-  if (meetingDate <= new Date()) {
-    throw new Error("Please select a future meeting date and time.")
-  }
-
+  // Validate meeting type.
   const allowedTypes = [
     "demo",
     "discovery",
@@ -95,6 +131,7 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
     throw new Error("Invalid meeting type.")
   }
 
+  // Validate duration.
   const durationMinutes = durationInput
     ? Number(durationInput)
     : null
@@ -105,16 +142,24 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
       durationMinutes < 5 ||
       durationMinutes > 480)
   ) {
-    throw new Error("Meeting duration must be between 5 and 480 minutes.")
+    throw new Error(
+      "Meeting duration must be between 5 and 480 minutes."
+    )
   }
 
-  if (hostEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(hostEmail)) {
+  // Validate host email.
+  if (
+    hostEmail &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(hostEmail)
+  ) {
     throw new Error("Please enter a valid host email address.")
   }
 
+  // Validate meeting URL.
   if (meetingLink) {
     try {
       const url = new URL(meetingLink)
+
       if (!["http:", "https:"].includes(url.protocol)) {
         throw new Error()
       }
@@ -123,6 +168,7 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
     }
   }
 
+  // Save meeting.
   await prisma.partnerMeeting.create({
     data: {
       partnerLeadId: lead.id,
@@ -138,6 +184,7 @@ const meetingTimeInput = String(formData.get("meetingTimeDisplay") || "")
     },
   })
 
+  // Refresh related pages.
   revalidatePath(`/partner/leads/${lead.id}`)
   revalidatePath("/partner/leads")
   revalidatePath("/partner/meetings")
@@ -170,6 +217,7 @@ export default async function NewPartnerMeetingPage({
     redirect("/login")
   }
 
+  // Verify partner membership.
   const membership = await prisma.partnerMember.findFirst({
     where: {
       id: partnerMemberId,
@@ -193,6 +241,7 @@ export default async function NewPartnerMeetingPage({
     redirect("/login")
   }
 
+  // Fetch the selected lead.
   const lead = await prisma.partnerLead.findFirst({
     where: {
       id,
@@ -213,11 +262,14 @@ export default async function NewPartnerMeetingPage({
     notFound()
   }
 
+  const todayIST = new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Kolkata",
+  })
+
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
 
       {/* Header */}
-
       <div>
         <Link
           href={`/partner/leads/${lead.id}`}
@@ -236,9 +288,7 @@ export default async function NewPartnerMeetingPage({
       </div>
 
       {/* Lead Information */}
-
       <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-5">
-
         <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">
           Selected Prospect
         </p>
@@ -248,7 +298,6 @@ export default async function NewPartnerMeetingPage({
         </h2>
 
         <div className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-
           <div>
             <span className="text-slate-500">Contact Person</span>
             <p className="mt-1 font-medium text-slate-800">
@@ -269,15 +318,11 @@ export default async function NewPartnerMeetingPage({
               {lead.phone || "—"}
             </p>
           </div>
-
         </div>
-
       </div>
 
       {/* Meeting Form */}
-
       <form action={scheduleMeeting}>
-
         <input
           type="hidden"
           name="leadId"
@@ -298,10 +343,8 @@ export default async function NewPartnerMeetingPage({
 
           <div className="space-y-6 p-6">
 
-            {/* Meeting Type */}
-
+            {/* Meeting Type and Duration */}
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700">
                   Meeting Type *
@@ -337,13 +380,10 @@ export default async function NewPartnerMeetingPage({
                   <option value="120">120 Minutes</option>
                 </select>
               </div>
-
             </div>
 
             {/* Date and Time */}
-
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700">
                   Meeting Date *
@@ -353,9 +393,7 @@ export default async function NewPartnerMeetingPage({
                   type="date"
                   name="meetingDate"
                   required
-                  min={new Date().toLocaleDateString("en-CA", {
-                    timeZone: "Asia/Kolkata",
-                  })}
+                  min={todayIST}
                   className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
@@ -372,11 +410,13 @@ export default async function NewPartnerMeetingPage({
                   className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
-
             </div>
 
-            {/* Meeting Link */}
+            <p className="text-xs text-slate-500">
+              Meeting date and time are entered in Indian Standard Time (IST).
+            </p>
 
+            {/* Meeting Link */}
             <div>
               <label className="mb-2 block text-sm font-medium text-slate-700">
                 Meeting Link
@@ -395,9 +435,7 @@ export default async function NewPartnerMeetingPage({
             </div>
 
             {/* Host */}
-
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700">
                   Meeting Host
@@ -424,11 +462,9 @@ export default async function NewPartnerMeetingPage({
                   className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
-
             </div>
 
             {/* Notes */}
-
             <div>
               <label className="mb-2 block text-sm font-medium text-slate-700">
                 Meeting Notes / Agenda
@@ -445,9 +481,7 @@ export default async function NewPartnerMeetingPage({
           </div>
 
           {/* Footer */}
-
           <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4 sm:flex-row">
-
             <Link
               href={`/partner/leads/${lead.id}`}
               className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-center text-sm font-semibold text-slate-700 hover:bg-slate-100"
@@ -461,11 +495,9 @@ export default async function NewPartnerMeetingPage({
             >
               Schedule Meeting
             </button>
-
           </div>
 
         </div>
-
       </form>
 
       <div className="text-center text-xs text-slate-400">

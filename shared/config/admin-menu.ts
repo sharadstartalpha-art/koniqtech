@@ -275,6 +275,8 @@ const Plans: AdminMenuItem = {
   icon: BadgeDollarSign,
 }
 
+
+
 const Coupons: AdminMenuItem = {
   label: "Coupons",
   href: "/admin/coupons",
@@ -362,6 +364,12 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         label: "Payment Gateways",
         href: "/admin/billing-pricing/gateways",
         icon: PlugZap,
+      },
+
+      {
+       label: "Trial Settings",
+       href: "/admin/billing-pricing/trial-settings",
+       icon: CreditCard,
       },
     ],
   },

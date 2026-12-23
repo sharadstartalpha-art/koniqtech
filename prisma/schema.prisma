@@ -7096,3 +7096,10 @@ model BillingPromotionRedemption {
   @@index([redeemedAt])
   @@index([status])
 }
+
+model TrialSettings {
+  id           String   @id @default("global")
+  enabled      Boolean  @default(true)
+  durationDays Int      @default(14)
+  updatedAt    DateTime @updatedAt
+}

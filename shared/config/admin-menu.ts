@@ -326,12 +326,43 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
 
       Organizations,
 
-      Subscriptions,
+    ],
+  },
 
+  /* ------------------------------------------------------ */
+  /* Subscription & Billing */
+  /* ------------------------------------------------------ */
+
+  {
+    title: "Subscription & Billing",
+    items: [
+      {
+        label: "Billing Dashboard",
+        href: "/admin/billing-pricing",
+        icon: LayoutDashboard,
+      },
+      {
+        label: "Subscriptions",
+        href: "/admin/subscriptions",
+        icon: CreditCard,
+      },
+      {
+        label: "Country Pricing",
+        href: "/admin/billing-pricing/countries",
+        icon: Building2,
+      },
       Plans,
-
       Coupons,
-
+      {
+        label: "Custom Customer Pricing",
+        href: "/admin/billing-pricing/customers",
+        icon: UserCog,
+      },
+      {
+        label: "Payment Gateways",
+        href: "/admin/billing-pricing/gateways",
+        icon: PlugZap,
+      },
     ],
   },
 

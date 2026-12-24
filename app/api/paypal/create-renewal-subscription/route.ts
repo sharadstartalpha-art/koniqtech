@@ -78,6 +78,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    console.log("PAYPAL RENEWAL DEBUG:", {
+  orgId,
+  subscriptionId: subscription.id,
+  provider: subscription.provider,
+  status: subscription.status,
+  externalId: subscription.externalId,
+  pendingExternalId: subscription.pendingExternalId,
+});
+
     if (subscription.provider.toLowerCase() !== "paypal") {
       return NextResponse.json(
         { message: "This subscription is not managed by PayPal." },

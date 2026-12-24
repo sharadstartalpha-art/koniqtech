@@ -620,19 +620,10 @@ if (!valid) {
 
           {selectedCountry && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
                 <p className="text-sm text-slate-600">
                   Currency: <strong>{selectedCountry.currency}</strong>
                 </p>
-                {selectedCountry.paymentGateway ? (
-                  <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
-                    {selectedCountry.paymentGateway.toUpperCase()} available
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
-                    Payments coming soon
-                  </span>
-                )}
               </div>
 
               <div className="space-y-2">
@@ -727,11 +718,6 @@ if (!valid) {
                 </p>
               )}
 
-              {selectedCountry.countryCode === "IN" && (
-                <p className="text-xs text-slate-500">
-                  Online payments for India are coming soon. Your registration can still be submitted when a trial is enabled.
-                </p>
-              )}
             </>
           )}
         </div>

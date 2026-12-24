@@ -353,8 +353,17 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         href: "/admin/billing-pricing/countries",
         icon: Building2,
       },
-      Plans,
-      Coupons,
+      {
+        label: "Plans",
+        href: "/admin/billing-pricing/plans",
+        icon: Building2,
+      },
+      {
+        label: "Coupons",
+        href: "/admin/billing-pricing/coupons",
+        icon: Building2,
+      },
+      
       {
         label: "Custom Customer Pricing",
         href: "/admin/billing-pricing/customers",

@@ -1742,8 +1742,12 @@ model Subscription {
 
   provider String
 
-  externalId        String? @unique
-  pendingExternalId String? @unique
+  externalId          String?           @unique
+  pendingExternalId   String?           @unique
+  pendingPlan         SubscriptionPlan?
+  pendingAmount       Decimal?          @db.Decimal(12, 2)
+  pendingCurrency     String?
+  pendingBillingCycle BillingCycle?
 
   customerId String?
 

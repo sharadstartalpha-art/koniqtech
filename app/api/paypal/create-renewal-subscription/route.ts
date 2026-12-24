@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { BillingCycle, SubscriptionPlan } from "@prisma/client";
 import { auth } from "@/auth";
@@ -10,7 +11,10 @@ export async function POST(req: NextRequest) {
     const orgId = session?.user?.orgId;
 
     if (!orgId) {
-      return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+      return NextResponse.json(
+        { message: "Unauthorized." },
+        { status: 401 }
+      );
     }
 
     const body = await req.json();
@@ -18,7 +22,10 @@ export async function POST(req: NextRequest) {
     const requestedCycle = body?.billingCycle as BillingCycle | undefined;
 
     if (!Object.values(SubscriptionPlan).includes(plan)) {
-      return NextResponse.json({ message: "Invalid plan." }, { status: 400 });
+      return NextResponse.json(
+        { message: "Invalid plan." },
+        { status: 400 }
+      );
     }
 
     if (
@@ -36,6 +43,7 @@ export async function POST(req: NextRequest) {
         where: { id: orgId },
         select: { id: true, country: true },
       }),
+
       prisma.subscription.findUnique({
         where: { orgId },
         select: {
@@ -62,7 +70,10 @@ export async function POST(req: NextRequest) {
 
     if (!subscription) {
       return NextResponse.json(
-        { message: "No existing subscription was found. Please use the initial checkout flow." },
+        {
+          message:
+            "No existing subscription was found. Please use the initial checkout flow.",
+        },
         { status: 404 }
       );
     }
@@ -76,7 +87,10 @@ export async function POST(req: NextRequest) {
 
     if (!organization.country) {
       return NextResponse.json(
-        { message: "Your organization country is missing. Please contact support." },
+        {
+          message:
+            "Your organization country is missing. Please contact support.",
+        },
         { status: 400 }
       );
     }
@@ -96,20 +110,35 @@ export async function POST(req: NextRequest) {
     const countryPricing = await prisma.countryPricing.findFirst({
       where: {
         active: true,
-        paymentGateway: { equals: "paypal", mode: "insensitive" },
+        paymentGateway: {
+          equals: "paypal",
+          mode: "insensitive",
+        },
         OR: [
-          { countryCode: { equals: organization.country, mode: "insensitive" } },
-          { countryName: { equals: organization.country, mode: "insensitive" } },
+          {
+            countryCode: {
+              equals: organization.country,
+              mode: "insensitive",
+            },
+          },
+          {
+            countryName: {
+              equals: organization.country,
+              mode: "insensitive",
+            },
+          },
         ],
       },
-      select: { id: true, currency: true },
+      select: {
+        id: true,
+        currency: true,
+      },
     });
 
     if (!countryPricing) {
       return NextResponse.json(
         {
-          message:
-            `PayPal pricing is not configured for ${organization.country}. Please contact support.`,
+          message: `PayPal pricing is not configured for ${organization.country}. Please contact support.`,
         },
         { status: 400 }
       );
@@ -122,7 +151,10 @@ export async function POST(req: NextRequest) {
         billingCycle,
         active: true,
       },
-      select: { price: true, currency: true },
+      select: {
+        price: true,
+        currency: true,
+      },
     });
 
     if (!configuredPrice) {
@@ -135,38 +167,56 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const currency =
+      configuredPrice.currency || countryPricing.currency;
+
+    const amount = configuredPrice.price.toString();
+
     const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+
     if (!appUrl) {
       throw new Error("NEXT_PUBLIC_APP_URL is not configured.");
     }
 
-    const paypalSubscription = await createPayPalSubscriptionWithPrice({
-      subscription: {
-        id: subscription.id,
-        plan,
-        amount: configuredPrice.price.toString(),
-        currency: configuredPrice.currency || countryPricing.currency,
-        billingCycle,
-      },
-      returnUrl: `${appUrl}/payment/success?source=renewal`,
-      cancelUrl: `${appUrl}/billing/plans`,
-    });
+    // Create the new PayPal subscription.
+    // The existing active subscription remains unchanged.
+    const paypalSubscription =
+      await createPayPalSubscriptionWithPrice({
+        subscription: {
+          id: subscription.id,
+          plan,
+          amount,
+          currency,
+          billingCycle,
+        },
+        returnUrl: `${appUrl}/payment/success?source=renewal`,
+        cancelUrl: `${appUrl}/billing/plans`,
+      });
 
     const approvalUrl = paypalSubscription.links?.find(
       (link: { rel: string; href: string }) => link.rel === "approve"
     )?.href;
 
     if (!paypalSubscription.id || !approvalUrl) {
-      throw new Error("PayPal did not return a subscription ID and approval URL.");
+      throw new Error(
+        "PayPal did not return a subscription ID and approval URL."
+      );
     }
 
+    // Save all pending details in the existing local subscription.
+    // Do not replace the current active plan yet.
     const saved = await prisma.subscription.updateMany({
       where: {
         id: subscription.id,
+        orgId,
         pendingExternalId: null,
       },
       data: {
         pendingExternalId: paypalSubscription.id,
+        pendingPlan: plan,
+        pendingAmount: configuredPrice.price,
+        pendingCurrency: currency,
+        pendingBillingCycle: billingCycle,
       },
     });
 

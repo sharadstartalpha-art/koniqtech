@@ -1,158 +1,143 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SubscriptionPlan } from "@prisma/client";
+import { SubscriptionStatus } from "@prisma/client";
 
+import { auth } from "@/auth";
 import { prisma } from "@/shared/lib/prisma";
+import { createPayPalSubscriptionWithPrice } from "@/shared/lib/paypal";
 
-import {
-  getPayPalAccessToken,
-  getPayPalBaseUrl,
-  getPayPalPlanId,
-} from "@/shared/lib/paypal";
+export const runtime = "nodejs";
 
-export async function POST(req: NextRequest) {
+export async function POST(_req: NextRequest) {
   try {
-    const { plan, orgId } = await req.json();
+    // The organization is taken from the authenticated session.
+    // Never accept orgId, plan, amount, or currency from the browser.
+    const session = await auth();
+    const orgId = (session?.user as { orgId?: string } | undefined)?.orgId;
 
-    const validPlans = Object.values(SubscriptionPlan);
-
-    if (
-      !orgId ||
-      !validPlans.includes(plan as SubscriptionPlan)
-    ) {
+    if (!session?.user || !orgId) {
       return NextResponse.json(
-        {
-          message: "Invalid organization or plan.",
-        },
-        {
-          status: 400,
-        }
+        { message: "Please sign in to continue with payment." },
+        { status: 401 }
       );
     }
 
-    const organization =
-      await prisma.organization.findUnique({
-        where: {
-          id: orgId,
-        },
-      });
+    const subscription = await prisma.subscription.findUnique({
+      where: { orgId },
+      select: {
+        id: true,
+        orgId: true,
+        provider: true,
+        plan: true,
+        status: true,
+        billingCycle: true,
+        amount: true,
+        currency: true,
+        externalId: true,
+      },
+    });
 
-    if (!organization) {
+    if (!subscription) {
       return NextResponse.json(
-        {
-          message: "Organization not found.",
-        },
-        {
-          status: 404,
-        }
+        { message: "Subscription not found." },
+        { status: 404 }
       );
     }
 
-    const accessToken =
-      await getPayPalAccessToken();
-
-    const response = await fetch(
-      `${getPayPalBaseUrl()}/v1/billing/subscriptions`,
-      {
-        method: "POST",
-
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
+    // A trial must not trigger an immediate PayPal charge.
+    if (subscription.status === SubscriptionStatus.trial) {
+      return NextResponse.json(
+        {
+          message:
+            "Your free trial is active. Payment is not required at this time.",
         },
+        { status: 409 }
+      );
+    }
 
-        body: JSON.stringify({
-          plan_id: getPayPalPlanId(
-            plan as SubscriptionPlan
-          ),
+    if (subscription.status !== SubscriptionStatus.pending) {
+      return NextResponse.json(
+        { message: "This subscription is not awaiting payment." },
+        { status: 409 }
+      );
+    }
 
-          custom_id: organization.id,
+    if (subscription.provider.toLowerCase() !== "paypal") {
+      return NextResponse.json(
+        { message: "PayPal is not the configured payment gateway for this subscription." },
+        { status: 400 }
+      );
+    }
 
-          application_context: {
-            brand_name: "KoniqTech",
+    if (subscription.externalId) {
+      return NextResponse.json(
+        {
+          message:
+            "A PayPal subscription has already been created for this account. Please continue from the existing checkout or contact support.",
+        },
+        { status: 409 }
+      );
+    }
 
-            locale: "en-US",
+    const amount = Number(subscription.amount);
+    const currency = subscription.currency.trim().toUpperCase();
 
-            shipping_preference:
-              "NO_SHIPPING",
+    if (!Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json(
+        { message: "The saved subscription price or currency is invalid." },
+        { status: 400 }
+      );
+    }
 
-            user_action:
-              "SUBSCRIBE_NOW",
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "");
+    if (!appUrl) {
+      console.error("NEXT_PUBLIC_APP_URL is not configured.");
+      return NextResponse.json(
+        { message: "Payment configuration is incomplete." },
+        { status: 500 }
+      );
+    }
 
-            payment_method: {
-              payer_selected:
-                "PAYPAL",
+    const paypalSubscription = await createPayPalSubscriptionWithPrice({
+      subscription: {
+        id: subscription.id,
+        plan: subscription.plan,
+        amount: subscription.amount.toString(),
+        currency,
+        billingCycle: subscription.billingCycle,
+      },
+      returnUrl: `${appUrl}/payment/success`,
+      cancelUrl: `${appUrl}/register`,
+    });
 
-              payee_preferred:
-                "IMMEDIATE_PAYMENT_REQUIRED",
-            },
-
-            return_url:
-              `${process.env.NEXT_PUBLIC_APP_URL}/payment/success?orgId=${organization.id}`,
-
-            cancel_url:
-              `${process.env.NEXT_PUBLIC_APP_URL}/register/plan?orgId=${organization.id}`,
-          },
-        }),
-      }
+    const approvalLink = paypalSubscription.links?.find(
+      (link) => link.rel === "approve"
     );
 
-    const data = await response.json();
-
-    console.log("Status:", response.status);
-console.log("PayPal Response:");
-console.log(JSON.stringify(data, null, 2));
-
-    if (!response.ok) {
-      console.error(data);
-
+    if (!paypalSubscription.id || !approvalLink?.href) {
+      console.error("PayPal response did not include an ID and approval URL.");
       return NextResponse.json(
-        {
-          message:
-            "Unable to create subscription.",
-          paypal: data,
-        },
-        {
-          status: 500,
-        }
+        { message: "PayPal did not return a valid approval link." },
+        { status: 502 }
       );
     }
 
-    const approveLink =
-      data.links?.find(
-        (
-          link: {
-            rel: string;
-            href: string;
-          }
-        ) => link.rel === "approve"
-      );
-
-    if (!approveLink) {
-      return NextResponse.json(
-        {
-          message:
-            "Approval URL not found.",
-        },
-        {
-          status: 500,
-        }
-      );
-    }
+    // Save the PayPal subscription ID, but do not activate the local
+    // subscription here. Activation must happen after server-side verification.
+    await prisma.subscription.update({
+      where: { id: subscription.id },
+      data: { externalId: paypalSubscription.id },
+    });
 
     return NextResponse.json({
-      approvalUrl: approveLink.href,
+      approvalUrl: approvalLink.href,
+      paypalSubscriptionId: paypalSubscription.id,
     });
   } catch (error) {
-    console.error(error);
+    console.error("PayPal subscription creation failed:", error);
 
     return NextResponse.json(
-      {
-        message:
-          "Internal server error.",
-      },
-      {
-        status: 500,
-      }
+      { message: "Unable to create PayPal subscription. Please try again." },
+      { status: 500 }
     );
   }
 }

@@ -293,35 +293,27 @@ async function createRegistration(
   ctx: RegistrationContext
 ): Promise<RegisterResult> {
   return prisma.$transaction(async (tx) => {
+   
     const organization = await tx.organization.create({
-      data: {
-        name: ctx.prepared.companyName,
+  data: {
+    name: ctx.prepared.companyName,
+    slug: ctx.slug,
 
-        slug: ctx.slug,
+    country: ctx.prepared.countryCode,
 
-        industry: ctx.prepared.industry,
-
-        crmType: ctx.prepared.crmType,
-
-        plan: ctx.prepared.plan,
-
-        phone: ctx.prepared.phone,
-
-        website: ctx.prepared.website,
-
-        email: ctx.prepared.email,
-
-        timezone: ctx.prepared.timezone,
-
-        currency: ctx.pricing.currency,
-
-        language: ctx.prepared.language,
-
-        usersLimit: DEFAULT_USER_LIMIT,
-
-        trialEndsAt: ctx.trial?.end ?? null,
-      },
-    });
+    industry: ctx.prepared.industry,
+    crmType: ctx.prepared.crmType,
+    plan: ctx.prepared.plan,
+    phone: ctx.prepared.phone,
+    website: ctx.prepared.website,
+    email: ctx.prepared.email,
+    timezone: ctx.prepared.timezone,
+    currency: ctx.pricing.currency,
+    language: ctx.prepared.language,
+    usersLimit: DEFAULT_USER_LIMIT,
+    trialEndsAt: ctx.trial?.end ?? null,
+  },
+});
 
     const ownerRole =
       await tx.organizationRole.create({

@@ -1742,7 +1742,8 @@ model Subscription {
 
   provider String
 
-  externalId String? @unique
+  externalId        String? @unique
+  pendingExternalId String? @unique
 
   customerId String?
 

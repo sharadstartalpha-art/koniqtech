@@ -360,7 +360,7 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
       },
       {
         label: "Coupons",
-        href: "/admin/billing-pricing/coupons",
+        href: "/admin/billing-pricing/promotions",
         icon: Building2,
       },
       

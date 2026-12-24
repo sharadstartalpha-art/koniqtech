@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { SubscriptionStatus } from "@prisma/client";
 
@@ -48,11 +47,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Find either an initial checkout or a pending renewal.
+    // Find the agreement by its ID, regardless of the current provider.
+    // Trial conversions have provider="pending" until verification succeeds.
     const localSubscription = await prisma.subscription.findFirst({
       where: {
         orgId,
-        provider: "paypal",
         OR: [
           { externalId: subscriptionId },
           { pendingExternalId: subscriptionId },
@@ -61,6 +60,7 @@ export async function POST(req: NextRequest) {
       select: {
         id: true,
         orgId: true,
+        provider: true,
         externalId: true,
         pendingExternalId: true,
         plan: true,
@@ -85,12 +85,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isRenewal =
+    const isPendingCheckout =
       localSubscription.pendingExternalId === subscriptionId;
 
-    // Already verified initial subscription.
+    // Already verified initial checkout.
     if (
-      !isRenewal &&
+      !isPendingCheckout &&
       localSubscription.status === SubscriptionStatus.active
     ) {
       return NextResponse.json({
@@ -101,20 +101,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (!isRenewal && localSubscription.status !== SubscriptionStatus.pending) {
+    if (
+      !isPendingCheckout &&
+      localSubscription.status !== SubscriptionStatus.pending
+    ) {
       return NextResponse.json(
         {
-          message: "This subscription is not awaiting payment verification.",
+          message:
+            "This subscription is not awaiting payment verification.",
         },
         { status: 409 }
       );
     }
 
     if (
-      isRenewal &&
+      isPendingCheckout &&
       (
         !localSubscription.pendingPlan ||
-        !localSubscription.pendingAmount ||
+        localSubscription.pendingAmount === null ||
         !localSubscription.pendingCurrency ||
         !localSubscription.pendingBillingCycle
       )
@@ -122,13 +126,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           message:
-            "Pending renewal details are incomplete. Please contact support.",
+            "Pending checkout details are incomplete. Please contact support.",
         },
         { status: 409 }
       );
     }
 
-    // Fetch the subscription directly from PayPal.
     const accessToken = await getPayPalAccessToken();
 
     const response = await fetch(
@@ -158,10 +161,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const paypalSubscription =
-      paypalData as PayPalSubscriptionResponse;
+    const paypalSubscription = paypalData as PayPalSubscriptionResponse;
 
-    // Confirm PayPal ID and local subscription ownership.
+    // Confirm the PayPal agreement belongs to this local subscription.
     if (
       paypalSubscription.id !== subscriptionId ||
       paypalSubscription.custom_id !== localSubscription.id
@@ -191,16 +193,29 @@ export async function POST(req: NextRequest) {
         ? new Date(paypalSubscription.billing_info.next_billing_time)
         : null;
 
-    const oldPayPalSubscriptionId = isRenewal
+    const oldPayPalSubscriptionId = isPendingCheckout
       ? localSubscription.externalId
       : null;
 
-    // Promote the pending renewal details only after PayPal confirms ACTIVE.
+    const finalPlan = isPendingCheckout
+      ? localSubscription.pendingPlan!
+      : localSubscription.plan;
+
+    const finalAmount = isPendingCheckout
+      ? localSubscription.pendingAmount!
+      : localSubscription.amount;
+
+    const finalCurrency = isPendingCheckout
+      ? localSubscription.pendingCurrency!
+      : localSubscription.currency;
+
+    // Promote pending checkout details only after PayPal confirms ACTIVE.
     await prisma.$transaction(async (tx) => {
       await tx.subscription.update({
         where: { id: localSubscription.id },
-        data: isRenewal
+        data: isPendingCheckout
           ? {
+              provider: "paypal",
               externalId: subscriptionId,
               plan: localSubscription.pendingPlan!,
               amount: localSubscription.pendingAmount!,
@@ -219,6 +234,7 @@ export async function POST(req: NextRequest) {
               pendingBillingCycle: null,
             }
           : {
+              provider: "paypal",
               status: SubscriptionStatus.active,
               customerId:
                 paypalSubscription.subscriber?.payer_id ?? undefined,
@@ -230,21 +246,19 @@ export async function POST(req: NextRequest) {
       await tx.organization.update({
         where: { id: orgId },
         data: {
-          plan: isRenewal
-            ? localSubscription.pendingPlan!
-            : localSubscription.plan,
+          plan: finalPlan,
           active: true,
           subscriptionEndsAt: nextBillingDate,
         },
       });
     });
 
-    // Cancel the old PayPal subscription only after the new one is active
-    // and the local database has been updated.
+    // Cancel a previous PayPal agreement only when replacing one.
+    // Trial conversions have no previous PayPal agreement to cancel.
     let oldSubscriptionCancellationWarning: string | undefined;
 
     if (
-      isRenewal &&
+      isPendingCheckout &&
       oldPayPalSubscriptionId &&
       oldPayPalSubscriptionId !== subscriptionId
     ) {
@@ -286,27 +300,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const finalPlan = isRenewal
-      ? localSubscription.pendingPlan
-      : localSubscription.plan;
-
-    const finalAmount = isRenewal
-      ? localSubscription.pendingAmount
-      : localSubscription.amount;
-
-    const finalCurrency = isRenewal
-      ? localSubscription.pendingCurrency
-      : localSubscription.currency;
-
     return NextResponse.json({
       success: true,
       status: "active",
       plan: finalPlan,
       amount: finalAmount?.toString(),
       currency: finalCurrency,
-      renewal: isRenewal,
-      message: isRenewal
-        ? "Your subscription has been successfully updated."
+      renewal: isPendingCheckout,
+      message: isPendingCheckout
+        ? "Your selected subscription plan has been activated."
         : "Your subscription is now active.",
       warning: oldSubscriptionCancellationWarning,
     });

@@ -1,23 +1,29 @@
-
 import { NextRequest, NextResponse } from "next/server";
-import { BillingCycle, SubscriptionPlan } from "@prisma/client";
+import {
+  BillingCycle,
+  SubscriptionPlan,
+  SubscriptionStatus,
+} from "@prisma/client";
+
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
 import { createPayPalSubscriptionWithPrice } from "@/shared/lib/paypal";
 
+export const runtime = "nodejs";
+
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
-    const orgId = session?.user?.orgId;
+    const orgId = (session?.user as { orgId?: string } | undefined)?.orgId;
 
-    if (!orgId) {
+    if (!session?.user || !orgId) {
       return NextResponse.json(
-        { message: "Unauthorized." },
+        { message: "Please sign in to continue." },
         { status: 401 }
       );
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const plan = body?.plan as SubscriptionPlan;
     const requestedCycle = body?.billingCycle as BillingCycle | undefined;
 
@@ -43,7 +49,6 @@ export async function POST(req: NextRequest) {
         where: { id: orgId },
         select: { id: true, country: true },
       }),
-
       prisma.subscription.findUnique({
         where: { orgId },
         select: {
@@ -72,24 +77,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           message:
-            "No existing subscription was found. Please use the initial checkout flow.",
+            "No subscription was found. Please use the initial checkout flow.",
         },
         { status: 404 }
       );
     }
 
-    console.log("PAYPAL RENEWAL DEBUG:", {
-  orgId,
-  subscriptionId: subscription.id,
-  provider: subscription.provider,
-  status: subscription.status,
-  externalId: subscription.externalId,
-  pendingExternalId: subscription.pendingExternalId,
-});
+    const provider = subscription.provider?.toLowerCase() ?? "";
 
-    if (subscription.provider.toLowerCase() !== "paypal") {
+    // A trial with no PayPal agreement can convert to a paid plan.
+    const isTrialConversion =
+      subscription.status === SubscriptionStatus.trial &&
+      provider !== "paypal" &&
+      !subscription.externalId;
+
+    // Existing PayPal-managed subscriptions can change or renew plans.
+    const isPayPalManaged = provider === "paypal";
+
+    if (!isTrialConversion && !isPayPalManaged) {
       return NextResponse.json(
-        { message: "This subscription is not managed by PayPal." },
+        { message: "This subscription is not eligible for PayPal checkout." },
         { status: 400 }
       );
     }
@@ -108,13 +115,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           message:
-            "A PayPal renewal approval is already pending. Complete or cancel that approval before starting another.",
+            "A PayPal approval is already pending. Complete or cancel it before starting another.",
         },
         { status: 409 }
       );
     }
 
-    const billingCycle = requestedCycle ?? subscription.billingCycle;
+    const billingCycle =
+      requestedCycle ?? subscription.billingCycle ?? BillingCycle.monthly;
 
     const countryPricing = await prisma.countryPricing.findFirst({
       where: {
@@ -176,10 +184,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const currency =
-      configuredPrice.currency || countryPricing.currency;
+    const currency = configuredPrice.currency || countryPricing.currency;
 
-    const amount = configuredPrice.price.toString();
+    if (!currency) {
+      return NextResponse.json(
+        { message: "The currency for this country is not configured." },
+        { status: 400 }
+      );
+    }
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL;
 
@@ -187,20 +199,17 @@ export async function POST(req: NextRequest) {
       throw new Error("NEXT_PUBLIC_APP_URL is not configured.");
     }
 
-    // Create the new PayPal subscription.
-    // The existing active subscription remains unchanged.
-    const paypalSubscription =
-      await createPayPalSubscriptionWithPrice({
-        subscription: {
-          id: subscription.id,
-          plan,
-          amount,
-          currency,
-          billingCycle,
-        },
-        returnUrl: `${appUrl}/payment/success?source=renewal`,
-        cancelUrl: `${appUrl}/billing/plans`,
-      });
+    const paypalSubscription = await createPayPalSubscriptionWithPrice({
+      subscription: {
+        id: subscription.id,
+        plan,
+        amount: configuredPrice.price.toString(),
+        currency,
+        billingCycle,
+      },
+      returnUrl: `${appUrl}/payment/success?source=renewal`,
+      cancelUrl: `${appUrl}/billing/plans`,
+    });
 
     const approvalUrl = paypalSubscription.links?.find(
       (link: { rel: string; href: string }) => link.rel === "approve"
@@ -212,8 +221,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Save all pending details in the existing local subscription.
-    // Do not replace the current active plan yet.
+    // Keep the existing subscription unchanged until verification succeeds.
     const saved = await prisma.subscription.updateMany({
       where: {
         id: subscription.id,
@@ -233,7 +241,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           message:
-            "Another renewal request was started. Please refresh the page and check your subscription.",
+            "Another checkout request was started. Please refresh and check your subscription.",
         },
         { status: 409 }
       );
@@ -242,17 +250,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       approvalUrl,
       paypalSubscriptionId: paypalSubscription.id,
-      message: "PayPal renewal approval created.",
+      message: isTrialConversion
+        ? "PayPal checkout for your selected plan is ready."
+        : "PayPal plan-change approval is ready.",
     });
   } catch (error) {
-    console.error("PayPal renewal creation error:", error);
+    console.error("PayPal checkout creation error:", error);
 
     return NextResponse.json(
       {
         message:
           error instanceof Error
             ? error.message
-            : "Unable to create PayPal renewal.",
+            : "Unable to create PayPal checkout.",
       },
       { status: 500 }
     );

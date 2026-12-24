@@ -620,12 +620,6 @@ if (!valid) {
 
           {selectedCountry && (
             <>
-              <div>
-                <p className="text-sm text-slate-600">
-                  Currency: <strong>{selectedCountry.currency}</strong>
-                </p>
-              </div>
-
               <div className="space-y-2">
                 <label htmlFor="billing-cycle" className="text-sm font-semibold text-slate-700">
                   Billing cycle

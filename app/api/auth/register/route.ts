@@ -37,24 +37,23 @@ export async function POST(
       parsed.data
     );
 
-    return NextResponse.json(
+   return NextResponse.json(
   {
     success: true,
-
     message: result.message,
-
     orgId: result.organizationId,
-
     data: {
       userId: result.userId,
-
       organizationId: result.organizationId,
-
       subscriptionId: result.subscriptionId,
-
       roleId: result.roleId,
-
       slug: result.slug,
+      subscriptionStatus: result.subscriptionStatus,
+      trialDays: result.trialDays,
+      paymentRequired: result.paymentRequired,
+      currency: result.currency,
+      amount: result.amount,
+      paymentGateway: result.paymentGateway,
     },
   },
   {

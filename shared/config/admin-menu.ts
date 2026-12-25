@@ -513,65 +513,98 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
   },
 
   /* ------------------------------------------------------ */
-  /* Artificial Intelligence */
+  /* AI Workforce */
   /* ------------------------------------------------------ */
 
   {
-    title: "Artificial Intelligence",
-
+    title: "AI Workforce",
     items: [
-
       {
-        label: "AI Dashboard",
+        label: "AI Command Center",
         href: "/admin/ai",
         icon: Brain,
       },
-
       {
-  label: "Lead Finder",
-  href: "/admin/ai/lead-finder",
-  icon: Target,
-},
-
- 
-        {
-          label: "Lead Qualification",
-          href: "/admin/ai/lead-qualification",
-          
-          icon: UserCheck,
-        },
-        {
-          label: "AI Outreach",
-          href: "/admin/ai/outreach",
-          
-          icon: Mail,
-        },
-        {
-          label: "AI Automations",
-          href: "/admin/ai/automations",
-         
-          icon: Workflow,
-        },
-
-
+        label: "AI Director Chat",
+        href: "/admin/ai/director",
+        icon: MessageSquare,
+        badge: "NEW",
+      },
       {
-        label: "AI Agents",
-        href: "/admin/ai/agents",
+        label: "AI Workforce",
+        href: "/admin/ai/workforce",
+        icon: Users,
+      },
+      {
+        label: "Agent Builder",
+        href: "/admin/ai/agent-builder",
         icon: Bot,
       },
-
       {
-        label: "AI Usage",
+        label: "Countries & Markets",
+        href: "/admin/ai/countries",
+        icon: Building2,
+      },
+      {
+        label: "Channels & Integrations",
+        href: "/admin/ai/channels",
+        icon: PlugZap,
+      },
+      {
+        label: "Campaign Management",
+        href: "/admin/ai/campaigns",
+        icon: Megaphone,
+      },
+      {
+        label: "Demo Management",
+        href: "/admin/ai/demos",
+        icon: Presentation,
+      },
+      {
+        label: "Growth & Analytics",
+        href: "/admin/ai/analytics",
+        icon: TrendingUp,
+      },
+      {
+        label: "Budgets & Usage",
         href: "/admin/ai/usage",
         icon: Cpu,
       },
-
       {
-        label: "AI Logs",
+        label: "Approvals & Permissions",
+        href: "/admin/ai/approvals",
+        icon: ShieldCheck,
+      },
+      {
+        label: "Activity Logs",
         href: "/admin/ai/logs",
         icon: FileSearch,
       },
-
+      {
+        label: "Lead Finder",
+        href: "/admin/ai/lead-finder",
+        icon: Target,
+      },
+      {
+        label: "Lead Qualification",
+        href: "/admin/ai/lead-qualification",
+        icon: UserCheck,
+      },
+      {
+        label: "AI Outreach",
+        href: "/admin/ai/outreach",
+        icon: Mail,
+      },
+      {
+        label: "AI Automations",
+        href: "/admin/ai/automations",
+        icon: Workflow,
+      },
+      {
+        label: "Existing AI Agents",
+        href: "/admin/ai/agents",
+        icon: Bot,
+      },
     ],
   },
 

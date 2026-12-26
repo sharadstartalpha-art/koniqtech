@@ -276,10 +276,10 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         icon: Users,
       },
       {
-        label: "Agent Builder",
-        href: "/admin/ai/agent-builder",
-        icon: Bot,
-      },
+  label: "Agent Builder",
+  href: "/admin/ai/agents",
+  icon: Bot,
+},
       {
         label: "Countries & Markets",
         href: "/admin/ai/countries",

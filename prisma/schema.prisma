@@ -5934,6 +5934,13 @@ enum AiApprovalStatus {
   expired
 }
 
+enum AiApprovalExecutionStatus {
+  not_started
+  running
+  succeeded
+  failed
+}
+
 enum AiWorkflowStatus {
   active
   inactive
@@ -6242,6 +6249,15 @@ model AiApproval {
 
   status AiApprovalStatus @default(pending)
 
+  // Execution state is separate from the approval decision.
+  // The API must atomically claim not_started -> running before invoking a handler.
+  executionStatus      AiApprovalExecutionStatus @default(not_started)
+  executionAttemptId   String?                   @unique
+  executionStartedAt   DateTime?
+  executionCompletedAt DateTime?
+  executionResult      Json?
+  executionError       String?                   @db.Text
+
   approvedAt DateTime?
   rejectedAt DateTime?
   expiresAt  DateTime?
@@ -6259,6 +6275,7 @@ model AiApproval {
   @@index([userId])
   @@index([status])
   @@index([expiresAt])
+  @@index([orgId, executionStatus])
 }
 
 model AiLog {

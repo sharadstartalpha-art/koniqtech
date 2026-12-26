@@ -12,6 +12,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteContext = {
+  // Must match the dynamic folder name: [approvalId].
   params: Promise<{ approvalId: string }>;
 };
 
@@ -59,7 +60,7 @@ export async function POST(
     const session = await auth();
     const user = session?.user;
 
-    if (!user?.id || !user?.orgId) {
+    if (!user?.id) {
       return errorResponse(
         "Authentication is required.",
         401,
@@ -67,7 +68,33 @@ export async function POST(
       );
     }
 
-    const role = String(user.role ?? "").toLowerCase();
+    // Partner accounts share NextAuth but do not belong to customer organizations.
+    if (user.accountType !== "internal") {
+      return errorResponse(
+        "Only internal KoniqTech organization accounts can execute approved AI actions.",
+        403,
+        "INTERNAL_ACCOUNT_REQUIRED",
+      );
+    }
+
+    if (String(user.status ?? "").trim().toLowerCase() !== "active") {
+      return errorResponse(
+        "Your account is inactive and cannot execute approved AI actions.",
+        403,
+        "ACCOUNT_INACTIVE",
+      );
+    }
+
+    const orgId = String(user.orgId ?? "").trim();
+    if (!orgId) {
+      return errorResponse(
+        "An organization is required to execute this action.",
+        403,
+        "ORGANIZATION_REQUIRED",
+      );
+    }
+
+    const role = String(user.role ?? "").trim().toLowerCase();
     if (role !== "super_admin" && role !== "owner") {
       return errorResponse(
         "You do not have permission to execute approved AI actions.",
@@ -76,15 +103,16 @@ export async function POST(
       );
     }
 
-    const { approvalId } = await params;
-    if (!approvalId || typeof approvalId !== "string") {
+    const { approvalId: rawApprovalId } = await params;
+    const approvalId = String(rawApprovalId ?? "").trim();
+    if (!approvalId || approvalId.length > 191) {
       return errorResponse("A valid approval ID is required.", 400, "INVALID_ID");
     }
 
     const approval = await prisma.aiApproval.findFirst({
       where: {
         id: approvalId,
-        orgId: user.orgId,
+        orgId: orgId,
       },
     });
 
@@ -131,7 +159,7 @@ export async function POST(
     }
 
     const settings = await prisma.organizationSettings.findUnique({
-      where: { orgId: user.orgId },
+      where: { orgId: orgId },
       select: {
         aiEnabled: true,
         aiCanAct: true,
@@ -184,7 +212,7 @@ export async function POST(
     const agent = await prisma.aiAgent.findFirst({
       where: {
         id: agentId,
-        orgId: user.orgId,
+        orgId: orgId,
       },
       select: {
         id: true,
@@ -229,7 +257,7 @@ export async function POST(
       const location = await prisma.organizationLocation.findFirst({
         where: {
           id: approval.locationId,
-          orgId: user.orgId,
+          orgId: orgId,
           active: true,
         },
         select: { id: true },
@@ -253,7 +281,7 @@ export async function POST(
     const claim = await prisma.aiApproval.updateMany({
       where: {
         id: approval.id,
-        orgId: user.orgId,
+        orgId: orgId,
         status: "approved",
         executionStatus: "not_started",
         OR: [{ expiresAt: null }, { expiresAt: { gt: startedAt } }],
@@ -270,7 +298,7 @@ export async function POST(
 
     if (claim.count !== 1) {
       const latest = await prisma.aiApproval.findFirst({
-        where: { id: approval.id, orgId: user.orgId },
+        where: { id: approval.id, orgId: orgId },
         select: {
           status: true,
           executionStatus: true,
@@ -305,7 +333,7 @@ export async function POST(
     const outcome = await executeApprovedAction({
       context: {
         approvalId: approval.id,
-        orgId: user.orgId,
+        orgId: orgId,
         actorUserId: user.id,
         locationId: approval.locationId ?? null,
       },
@@ -325,7 +353,7 @@ export async function POST(
         prisma.aiApproval.updateMany({
           where: {
             id: approval.id,
-            orgId: user.orgId,
+            orgId: orgId,
             executionStatus: "running",
             executionAttemptId: attemptId,
           },
@@ -342,7 +370,7 @@ export async function POST(
         }),
         prisma.auditLog.create({
           data: {
-            orgId: user.orgId,
+            orgId: orgId,
             userId: user.id,
             action: "AI_APPROVAL_EXECUTION_FAILED",
             entity: "AiApproval",
@@ -379,11 +407,13 @@ export async function POST(
       ...(outcome.data ? { data: outcome.data } : {}),
     };
 
+    // If finalization fails after the handler succeeds, do not retry the side
+    // effect automatically. Reconcile the running attempt using its attempt ID.
     const finalized = await prisma.$transaction(async (tx) => {
       const update = await tx.aiApproval.updateMany({
         where: {
           id: approval.id,
-          orgId: user.orgId,
+          orgId: orgId,
           executionStatus: "running",
           executionAttemptId: attemptId,
         },
@@ -401,7 +431,7 @@ export async function POST(
 
       await tx.auditLog.create({
         data: {
-          orgId: user.orgId,
+          orgId: orgId,
           userId: user.id,
           action: "AI_APPROVAL_EXECUTED",
           entity: "AiApproval",
@@ -417,7 +447,7 @@ export async function POST(
       });
 
       return tx.aiApproval.findFirst({
-        where: { id: approval.id, orgId: user.orgId },
+        where: { id: approval.id, orgId: orgId },
         select: {
           id: true,
           executionStatus: true,

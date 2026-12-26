@@ -1,35 +1,23 @@
 import {
   LayoutDashboard,
-
   Building2,
   Building,
-
   Users,
   UserCog,
-  UserPlus,
-
   Layers,
-
   ShieldCheck,
-
   CreditCard,
   Receipt,
   CircleDollarSign,
   BadgeDollarSign,
-
   ClipboardList,
-  Briefcase,
-
   Target,
   Presentation,
-
   Megaphone,
   Mail,
   MessageSquare,
-
   LifeBuoy,
   BookOpen,
-
   Truck,
   Car,
   Package,
@@ -37,35 +25,26 @@ import {
   Boxes,
   ShoppingCart,
   Wrench,
-
   Brain,
   Bot,
   Cpu,
   FileSearch,
-
   BarChart3,
   TrendingUp,
   PieChart,
-
   Activity,
   History,
   ScrollText,
-
   FileText,
-
   Database,
-
   KeyRound,
   Webhook,
-
   Settings,
   Palette,
   Shield,
   PlugZap,
-
   HardDrive,
   Server,
-
   LucideIcon,
   MonitorPlay,
   Send,
@@ -115,11 +94,6 @@ export const ROLE = {
   FINANCE:
     "finance",
 
-  DEVELOPER:
-    "developer",
-
-  QA:
-    "qa",
 
   CUSTOMER_SUCCESS:
     "customer_success",
@@ -205,40 +179,6 @@ const DemoRequests: AdminMenuItem = {
   badge: "NEW",
 }
 
-const ExternalPartners: AdminMenuItem = {
-  label: "External Partners",
-  icon: Briefcase,
-  children: [
-    {
-      label: "Dashboard",
-      href: "/admin/partners",
-      icon: LayoutDashboard,
-    },
-    {
-      label: "All Partners",
-      href: "/admin/partners/list",
-      icon: Users,
-    },
-    {
-      label: "Agreements",
-      href: "/admin/partners/agreements",
-      icon: FileText,
-    },
-    {
-      label: "Commissions",
-      href: "/admin/partners/commissions",
-      icon: CircleDollarSign,
-    },
-    {
-      label: "Payouts",
-      href: "/admin/partners/payouts",
-      icon: CreditCard,
-    },
-  ],
-}
-
-
-
 const Campaigns: AdminMenuItem = {
   label: "Campaigns",
   href: "/admin/campaigns",
@@ -276,7 +216,6 @@ const Plans: AdminMenuItem = {
 }
 
 
-
 const Coupons: AdminMenuItem = {
   label: "Coupons",
   href: "/admin/coupons",
@@ -296,10 +235,6 @@ const Transactions: AdminMenuItem = {
 }
 
 /* ===========================================================
-   PART 2 CONTINUES HERE
-=========================================================== */
-
-/* ===========================================================
    SUPER ADMIN MENU
 =========================================================== */
 
@@ -316,6 +251,139 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
       Dashboard,
     ],
   },
+
+  /* ------------------------------------------------------ */
+  /* AI Workforce */
+  /* ------------------------------------------------------ */
+
+  {
+    title: "AI Workforce",
+    items: [
+      {
+        label: "AI Command Center",
+        href: "/admin/ai",
+        icon: Brain,
+      },
+      {
+        label: "AI Director Chat",
+        href: "/admin/ai/director",
+        icon: MessageSquare,
+        badge: "NEW",
+      },
+      {
+        label: "AI Workforce",
+        href: "/admin/ai/workforce",
+        icon: Users,
+      },
+      {
+        label: "Agent Builder",
+        href: "/admin/ai/agent-builder",
+        icon: Bot,
+      },
+      {
+        label: "Countries & Markets",
+        href: "/admin/ai/countries",
+        icon: Building2,
+      },
+      {
+        label: "Channels & Integrations",
+        href: "/admin/ai/channels",
+        icon: PlugZap,
+      },
+      {
+        label: "Campaign Management",
+        href: "/admin/ai/campaigns",
+        icon: Megaphone,
+      },
+      {
+        label: "Demo Management",
+        href: "/admin/ai/demos",
+        icon: Presentation,
+      },
+      {
+        label: "Growth & Analytics",
+        href: "/admin/ai/analytics",
+        icon: TrendingUp,
+      },
+      {
+        label: "Budgets & Usage",
+        href: "/admin/ai/usage",
+        icon: Cpu,
+      },
+      {
+        label: "Approvals & Permissions",
+        href: "/admin/ai/approvals",
+        icon: ShieldCheck,
+      },
+      {
+        label: "Activity Logs",
+        href: "/admin/ai/logs",
+        icon: FileSearch,
+      },
+      {
+        label: "Lead Finder",
+        href: "/admin/ai/lead-finder",
+        icon: Target,
+      },
+      {
+        label: "Lead Qualification",
+        href: "/admin/ai/lead-qualification",
+        icon: UserCheck,
+      },
+      {
+        label: "AI Outreach",
+        href: "/admin/ai/outreach",
+        icon: Mail,
+      },
+      {
+        label: "AI Automations",
+        href: "/admin/ai/automations",
+        icon: Workflow,
+      },
+      {
+        label: "Existing AI Agents",
+        href: "/admin/ai/agents",
+        icon: Bot,
+      },
+    ],
+  },
+
+
+ /* ------------------------------------------------------ */
+  /* External Partners*/
+  /* ------------------------------------------------------ */
+
+{
+  title: "External Partners",
+  items: [
+    {
+      label: "Dashboard",
+      href: "/admin/partners",
+      icon: LayoutDashboard,
+    },
+    {
+      label: "All Partners",
+      href: "/admin/partners/list",
+      icon: Users,
+    },
+    {
+      label: "Agreements",
+      href: "/admin/partners/agreements",
+      icon: FileText,
+    },
+    {
+      label: "Commissions",
+      href: "/admin/partners/commissions",
+      icon: CircleDollarSign,
+    },
+    {
+      label: "Payouts",
+      href: "/admin/partners/payouts",
+      icon: CreditCard,
+    },
+  ],
+},
+
 
   /* ------------------------------------------------------ */
   /* Platform */
@@ -421,43 +489,6 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
     
   ],
   },
- /* ------------------------------------------------------ */
-  /* External Partners*/
-  /* ------------------------------------------------------ */
-
-{
-  title: "External Partners",
-  items: [
-    {
-      label: "Dashboard",
-      href: "/admin/partners",
-      icon: LayoutDashboard,
-    },
-    {
-      label: "All Partners",
-      href: "/admin/partners/list",
-      icon: Users,
-    },
-    {
-      label: "Agreements",
-      href: "/admin/partners/agreements",
-      icon: FileText,
-    },
-    {
-      label: "Commissions",
-      href: "/admin/partners/commissions",
-      icon: CircleDollarSign,
-    },
-    {
-      label: "Payouts",
-      href: "/admin/partners/payouts",
-      icon: CreditCard,
-    },
-  ],
-},
-
-
-
   /* ------------------------------------------------------ */
   /* Operations */
   /* ------------------------------------------------------ */
@@ -509,102 +540,6 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         icon: Wrench,
       },
 
-    ],
-  },
-
-  /* ------------------------------------------------------ */
-  /* AI Workforce */
-  /* ------------------------------------------------------ */
-
-  {
-    title: "AI Workforce",
-    items: [
-      {
-        label: "AI Command Center",
-        href: "/admin/ai",
-        icon: Brain,
-      },
-      {
-        label: "AI Director Chat",
-        href: "/admin/ai/director",
-        icon: MessageSquare,
-        badge: "NEW",
-      },
-      {
-        label: "AI Workforce",
-        href: "/admin/ai/workforce",
-        icon: Users,
-      },
-      {
-        label: "Agent Builder",
-        href: "/admin/ai/agent-builder",
-        icon: Bot,
-      },
-      {
-        label: "Countries & Markets",
-        href: "/admin/ai/countries",
-        icon: Building2,
-      },
-      {
-        label: "Channels & Integrations",
-        href: "/admin/ai/channels",
-        icon: PlugZap,
-      },
-      {
-        label: "Campaign Management",
-        href: "/admin/ai/campaigns",
-        icon: Megaphone,
-      },
-      {
-        label: "Demo Management",
-        href: "/admin/ai/demos",
-        icon: Presentation,
-      },
-      {
-        label: "Growth & Analytics",
-        href: "/admin/ai/analytics",
-        icon: TrendingUp,
-      },
-      {
-        label: "Budgets & Usage",
-        href: "/admin/ai/usage",
-        icon: Cpu,
-      },
-      {
-        label: "Approvals & Permissions",
-        href: "/admin/ai/approvals",
-        icon: ShieldCheck,
-      },
-      {
-        label: "Activity Logs",
-        href: "/admin/ai/logs",
-        icon: FileSearch,
-      },
-      {
-        label: "Lead Finder",
-        href: "/admin/ai/lead-finder",
-        icon: Target,
-      },
-      {
-        label: "Lead Qualification",
-        href: "/admin/ai/lead-qualification",
-        icon: UserCheck,
-      },
-      {
-        label: "AI Outreach",
-        href: "/admin/ai/outreach",
-        icon: Mail,
-      },
-      {
-        label: "AI Automations",
-        href: "/admin/ai/automations",
-        icon: Workflow,
-      },
-      {
-        label: "Existing AI Agents",
-        href: "/admin/ai/agents",
-        icon: Bot,
-      },
     ],
   },
 
@@ -693,117 +628,6 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
   },
 
 
-/* ------------------------------------------------------ */
-  /* Developer Tools */
-  /* ------------------------------------------------------ */
-
-{
-  title: "Developer Tools",
-
-  items: [
-    {
-      label: "Developer Tools",
-
-      icon: Wrench,
-
-      children: [
-        {
-          label: "Dashboard",
-          href: "/admin/developer-tools",
-          icon: LayoutDashboard,
-        },
-
-        {
-          label: "Demo Data",
-          href: "/admin/developer-tools/demo-data",
-          icon: Database,
-        },
-
-        {
-          label: "Organizations",
-          href: "/admin/developer-tools/organizations",
-          icon: Building2,
-        },
-
-        {
-          label: "Users",
-          href: "/admin/developer-tools/users",
-          icon: Users,
-        },
-
-        {
-          label: "Subscriptions",
-          href: "/admin/developer-tools/subscriptions",
-          icon: CreditCard,
-        },
-
-        {
-          label: "Roles",
-          href: "/admin/developer-tools/roles",
-          icon: ShieldCheck,
-        },
-
-        {
-          label: "PayPal",
-          href: "/admin/developer-tools/paypal",
-          icon: BadgeDollarSign,
-        },
-
-        {
-          label: "Email",
-          href: "/admin/developer-tools/email",
-          icon: Mail,
-        },
-
-        {
-          label: "Storage",
-          href: "/admin/developer-tools/storage",
-          icon: HardDrive,
-        },
-
-        {
-          label: "Queue",
-          href: "/admin/developer-tools/queue",
-          icon: Layers,
-        },
-
-        {
-          label: "Logs",
-          href: "/admin/developer-tools/logs",
-          icon: ScrollText,
-        },
-
-        {
-          label: "Health",
-          href: "/admin/developer-tools/health",
-          icon: Activity,
-        },
-
-        {
-          label: "Environment",
-          href: "/admin/developer-tools/environment",
-          icon: Server,
-        },
-
-        {
-          label: "Features",
-          href: "/admin/developer-tools/features",
-          icon: Cpu,
-        },
-
-        {
-          label: "Login As",
-          href: "/admin/developer-tools/login-as",
-          icon: UserCog,
-        },
-      ],
-    },
-  ],
-},
-
-
-
-  /* ------------------------------------------------------ */
   /* Settings */
   /* ------------------------------------------------------ */
 
@@ -859,9 +683,6 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
 
 ]
 
-/* ===========================================================
-   PART 3 CONTINUES HERE
-=========================================================== */
 /* ===========================================================
    PLATFORM MANAGER MENU
 =========================================================== */
@@ -1032,9 +853,6 @@ export const PLATFORM_MANAGER_MENU: AdminMenuSection[] = [
 
 ]
 
-/* ===========================================================
-   PART 4 CONTINUES HERE
-=========================================================== */
 /* ===========================================================
    SALES MENU
 =========================================================== */
@@ -1217,9 +1035,6 @@ export const MARKETING_MENU: AdminMenuSection[] = [
 ]
 
 /* ===========================================================
-   PART 5 CONTINUES HERE
-=========================================================== */
-/* ===========================================================
    ACCOUNTANT MENU
 =========================================================== */
 
@@ -1343,22 +1158,11 @@ export const SUPPORT_MENU: AdminMenuSection[] = [
    DATA ENTRY MENU ITEMS
 =========================================================== */
 
-const DataEntryDashboard: AdminMenuItem = {
-  label: "Dashboard",
-  href: "/admin/data-entry/dashboard",
-  icon: LayoutDashboard,
-}
 
 const DataEntryLeads: AdminMenuItem = {
   label: "Leads",
   href: "/admin/data-entry",
   icon: Database,
-}
-
-const DataEntryReports: AdminMenuItem = {
-  label: "Reports",
-  href: "/admin/data-entry/reports",
-  icon: BarChart3,
 }
 
 
@@ -1383,153 +1187,6 @@ export const DATA_ENTRY_MENU: AdminMenuSection[] = [
       },
     ],
   },
-]
-
-
-
-
-
-/* ===========================================================
-   DEVELOPER MENU
-=========================================================== */
-
-export const DEVELOPER_MENU: AdminMenuSection[] = [
-
-  {
-    title: "Dashboard",
-
-    items: [
-      Dashboard,
-    ],
-  },
-
-  {
-    title: "Development",
-
-    items: [
-
-      {
-        label: "Monitoring",
-        href: "/admin/monitoring",
-        icon: Activity,
-      },
-
-      {
-        label: "Platform Logs",
-        href: "/admin/platform-logs",
-        icon: ScrollText,
-      },
-
-      {
-        label: "Database",
-        href: "/admin/database",
-        icon: Database,
-      },
-
-      {
-        label: "API Keys",
-        href: "/admin/api-keys",
-        icon: KeyRound,
-      },
-
-      {
-        label: "Webhooks",
-        href: "/admin/webhooks",
-        icon: Webhook,
-      },
-
-    ],
-  },
-
-  {
-    title: "Artificial Intelligence",
-
-    items: [
-
-      {
-        label: "AI Dashboard",
-        href: "/admin/ai",
-        icon: Brain,
-      },
-
-      {
-        label: "AI Agents",
-        href: "/admin/ai/agents",
-        icon: Bot,
-      },
-
-      {
-        label: "AI Usage",
-        href: "/admin/ai/usage",
-        icon: Cpu,
-      },
-
-      {
-        label: "AI Logs",
-        href: "/admin/ai/logs",
-        icon: FileSearch,
-      },
-
-    ],
-  },
-
-]
-
-
-/* ===========================================================
-   QA MENU
-=========================================================== */
-
-export const QA_MENU: AdminMenuSection[] = [
-
-  {
-    title: "Dashboard",
-
-    items: [
-      Dashboard,
-    ],
-  },
-
-  {
-    title: "Quality Assurance",
-
-    items: [
-
-      {
-        label: "Monitoring",
-        href: "/admin/monitoring",
-        icon: Activity,
-      },
-
-      {
-        label: "Platform Logs",
-        href: "/admin/platform-logs",
-        icon: ScrollText,
-      },
-
-      {
-        label: "Activity Timeline",
-        href: "/admin/activity",
-        icon: History,
-      },
-
-    ],
-  },
-
-  {
-    title: "Platform Review",
-
-    items: [
-
-      Organizations,
-
-      Companies,
-
-      DataEntryLeads,
-
-    ],
-  },
-
 ]
 
 
@@ -1657,11 +1314,6 @@ export const MENU_BY_ROLE: Record<
   [ROLE.DATA_ENTRY]:
     DATA_ENTRY_MENU,
 
-  [ROLE.DEVELOPER]:
-    DEVELOPER_MENU,
-
-  [ROLE.QA]:
-    QA_MENU,
 
   [ROLE.CUSTOMER_SUCCESS]:
     CUSTOMER_SUCCESS_MENU,

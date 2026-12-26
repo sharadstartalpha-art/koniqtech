@@ -8,6 +8,7 @@ type SessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 const APPROVAL_STATUSES = ["pending", "approved", "rejected", "expired"] as const;
@@ -47,12 +48,45 @@ async function authorizeAdmin() {
   const session = await auth();
   const user = session?.user as SessionUser | undefined;
 
-  if (!user?.id || !user.orgId) {
+  if (!user?.id) {
     return {
       user: null,
       response: NextResponse.json(
         { success: false, error: "Unauthorized." },
         { status: 401 }
+      ),
+    };
+  }
+
+  // AI approval management is restricted to internal organization accounts.
+  // Partner accounts must never gain access through a forged or stale session.
+  if (String(user.accountType || "").toLowerCase() !== "internal") {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "This account cannot manage AI approval requests." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (String(user.status || "").toLowerCase() !== "active") {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Your user account is not active." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const orgId = typeof user.orgId === "string" ? user.orgId.trim() : "";
+  if (!orgId) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "An organization account is required." },
+        { status: 403 }
       ),
     };
   }
@@ -72,17 +106,10 @@ async function authorizeAdmin() {
     };
   }
 
-  if (user.status && user.status.toLowerCase() !== "active") {
-    return {
-      user: null,
-      response: NextResponse.json(
-        { success: false, error: "Your user account is not active." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { user, response: null };
+  return {
+    user: { ...user, orgId },
+    response: null,
+  };
 }
 
 /**
@@ -271,6 +298,14 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
+    const contentLength = Number(request.headers.get("content-length") || "0");
+    if (Number.isFinite(contentLength) && contentLength > 65536) {
+      return NextResponse.json(
+        { success: false, error: "Request body is too large (maximum 64 KB)." },
+        { status: 413 }
+      );
+    }
+
     let body: Record<string, unknown>;
 
     try {
@@ -328,6 +363,27 @@ export async function POST(request: NextRequest) {
     }
 
     const payload = body.payload as Record<string, unknown>;
+
+    let serializedPayload: string;
+    try {
+      serializedPayload = JSON.stringify(payload);
+    } catch {
+      return NextResponse.json(
+        { success: false, error: "Payload must contain valid JSON data." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      typeof serializedPayload !== "string" ||
+      serializedPayload.length > 32768
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Payload is too large (maximum 32 KB)." },
+        { status: 413 }
+      );
+    }
+
     const agentId = getObjectAgentId(payload);
 
     let conversationId: string | null = null;
@@ -400,9 +456,10 @@ export async function POST(request: NextRequest) {
     let expiresAt: Date | null = null;
 
     if (rawExpiry !== undefined && rawExpiry !== null) {
-      const expiresInMinutes = Number(rawExpiry);
+      const expiresInMinutes = rawExpiry;
 
       if (
+        typeof expiresInMinutes !== "number" ||
         !Number.isInteger(expiresInMinutes) ||
         expiresInMinutes < 1 ||
         expiresInMinutes > 43200

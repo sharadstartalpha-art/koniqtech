@@ -19,8 +19,6 @@ import {
   Search,
   ChevronRight,
   ChevronDown,
-  Building2,
-  Command,
 } from "lucide-react"
 
 import SidebarFooter from "./SidebarFooter"
@@ -30,7 +28,6 @@ import {
   ROLE,
   type AdminMenuItem,
   type AdminMenuSection,
-  type AdminRole,
 } from "@/shared/config/admin-menu"
 
 /* ==========================================================
@@ -47,100 +44,11 @@ type SidebarUser = {
   employeeId?: string | null
 }
 
-/* ==========================================================
-   NORMALIZE EMPLOYEE ROLE
-========================================================== */
-
-function normalizeEmployeeRole(
-  value?: string | null
-): string {
+function normalizeEmployeeRole(value?: string | null): string {
   return String(value ?? "")
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_")
-}
-
-/* ==========================================================
-   RESOLVE MENU ROLE
-========================================================== */
-
-function resolveMenuRole(
-  userRole?: string | null,
-  employeeRole?: string | null
-): AdminRole {
-
-  const normalizedUserRole =
-    String(userRole ?? "")
-      .trim()
-      .toLowerCase()
-
-  /*
-   * SUPER ADMIN
-   *
-   * Only a real super_admin gets the
-   * complete platform administration menu.
-   */
-  if (
-    normalizedUserRole ===
-    "super_admin"
-  ) {
-    return ROLE.SUPER_ADMIN
-  }
-
-  /*
-   * INTERNAL EMPLOYEE
-   *
-   * Internal employees now use:
-   *
-   * User.role = user
-   *
-   * Employee.role = Data Entry / Sales / etc.
-   *
-   * Therefore we resolve the sidebar from
-   * EmployeeRole.
-   */
-
-  const normalizedEmployeeRole =
-    normalizeEmployeeRole(
-      employeeRole
-    )
-
-  switch (
-    normalizedEmployeeRole
-  ) {
-
-    case "data_entry":
-      return ROLE.DATA_ENTRY
-
-    case "sales":
-    case "platform_sales":
-      return ROLE.PLATFORM_SALES
-
-    case "marketing":
-      return ROLE.MARKETING
-
-    case "support":
-      return ROLE.SUPPORT
-
-    case "accountant":
-    case "finance":
-      return ROLE.FINANCE
-
-    case "platform_manager":
-    case "manager":
-      return ROLE.PLATFORM_MANAGER
-
-    default:
-      /*
-       * IMPORTANT:
-       *
-       * Never fall back to Super Admin.
-       *
-       * Unknown / restricted users get the
-       * safest internal menu instead.
-       */
-      return ROLE.DATA_ENTRY
-  }
 }
 
 /* ==========================================================
@@ -162,10 +70,7 @@ export default function AdminSidebar() {
     useState(true)
 
   const [expanded, setExpanded] =
-    useState<string[]>([
-      "Platform",
-      "People",
-    ])
+    useState<string[]>(["AI Workforce"])
 
 
     const [expandedLoaded, setExpandedLoaded] =
@@ -198,12 +103,36 @@ export default function AdminSidebar() {
       "admin-sidebar-expanded"
     )
 
+    const aiDefaultApplied =
+      localStorage.getItem("admin-sidebar-ai-default-open-v1") === "true"
+
     if (savedExpanded) {
       try {
-        setExpanded(JSON.parse(savedExpanded))
+        const parsedExpanded: unknown = JSON.parse(savedExpanded)
+
+        if (
+          Array.isArray(parsedExpanded) &&
+          parsedExpanded.every((item) => typeof item === "string")
+        ) {
+          // Open AI Workforce once for existing users, while preserving
+          // their other saved section preferences.
+          setExpanded(
+            !aiDefaultApplied && !parsedExpanded.includes("AI Workforce")
+              ? [...parsedExpanded, "AI Workforce"]
+              : parsedExpanded
+          )
+        } else {
+          setExpanded(["AI Workforce"])
+        }
       } catch {
-        // Ignore invalid local storage
+        setExpanded(["AI Workforce"])
       }
+    } else {
+      setExpanded(["AI Workforce"])
+    }
+
+    if (!aiDefaultApplied) {
+      localStorage.setItem("admin-sidebar-ai-default-open-v1", "true")
     }
 
     const savedSearch = localStorage.getItem(
@@ -372,11 +301,7 @@ const menuRole =
         case "accountant":
           return ROLE.FINANCE
 
-        case "developer":
-          return ROLE.DEVELOPER
-
-        case "qa":
-          return ROLE.QA
+        
 
         case "customer_success":
           return ROLE.CUSTOMER_SUCCESS

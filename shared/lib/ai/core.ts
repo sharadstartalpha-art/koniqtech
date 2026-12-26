@@ -1,20 +1,25 @@
-import OpenAI from "openai"
+import OpenAI from "openai";
 
 import {
   buildCrmContext,
   formatCrmContext,
-} from "@/shared/lib/ai/crm-context"
+} from "@/shared/lib/ai/crm-context";
 
 import {
   calculateAiCost,
   roundAiCost,
-} from "@/shared/lib/ai/pricing"
+} from "@/shared/lib/ai/pricing";
 
 const DEFAULT_MODEL =
-  process.env.OPENAI_MODEL ||
-  "gpt-5.6-luna"
+  process.env.OPENAI_MODEL?.trim() || "gpt-5.6-luna";
 
-const MAX_PROMPT_LENGTH = 4000
+/**
+ * The workforce orchestrator permits up to 12,000 task characters and
+ * 18,000 context characters. Allow room for its labels and instructions,
+ * while rejecting oversized requests instead of silently truncating them.
+ */
+const MAX_INPUT_LENGTH = 40_000;
+const MAX_CRM_CONTEXT_LENGTH = 30_000;
 
 const DEFAULT_SYSTEM_INSTRUCTIONS = `
 You are KoniqTech AI, the intelligent CRM assistant inside KoniqTech CRM.
@@ -73,95 +78,102 @@ You cannot:
 - make payments
 
 If the user asks you to perform one of those actions, explain that the current assistant is read-only.
-`
+`;
 
 type RunAiCoreOptions = {
-  prompt: string
-  model?: string | null
-  orgId?: string
-  crmContext?: string
-  systemInstructions?: string
-}
+  prompt: string;
+  model?: string | null;
+  orgId?: string;
+  crmContext?: string;
+  systemInstructions?: string;
+};
 
 export type AiCoreResult = {
-  answer: string
-  text: string
-  model: string
-  inputTokens: number | null
-  outputTokens: number | null
-  totalTokens: number | null
-  estimatedCost: number | null
-  requestId: string | null
-}
+  answer: string;
+  text: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  estimatedCost: number | null;
+  requestId: string | null;
+};
 
 function getOpenAIClient(): OpenAI {
-  const apiKey =
-    process.env.OPENAI_API_KEY?.trim()
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
 
   if (!apiKey) {
+    throw new Error("OPENAI_API_KEY is not configured.");
+  }
+
+  return new OpenAI({ apiKey });
+}
+
+function validatePrompt(prompt: string): string {
+  if (typeof prompt !== "string") {
+    throw new Error("AI prompt must be a string.");
+  }
+
+  const normalized = prompt.trim();
+
+  if (!normalized) {
+    throw new Error("AI prompt cannot be empty.");
+  }
+
+  if (normalized.length > MAX_INPUT_LENGTH) {
     throw new Error(
-      "OPENAI_API_KEY is not configured.",
-    )
+      `AI prompt cannot exceed ${MAX_INPUT_LENGTH} characters. ` +
+        "Shorten the task or supplied context and try again.",
+    );
   }
 
-  return new OpenAI({
-    apiKey,
-  })
+  return normalized;
 }
 
-function sanitizePrompt(
-  prompt: string,
-): string {
-  return prompt
-    .trim()
-    .slice(0, MAX_PROMPT_LENGTH)
+function normalizeModel(model?: string | null): string {
+  return model?.trim() || DEFAULT_MODEL;
 }
 
-function normalizeModel(
-  model?: string | null,
-): string {
-  return (
-    model?.trim() ||
-    DEFAULT_MODEL
-  )
+function validateCrmContext(context: string): string {
+  const normalized = context.trim();
+
+  if (normalized.length > MAX_CRM_CONTEXT_LENGTH) {
+    throw new Error(
+      `CRM context cannot exceed ${MAX_CRM_CONTEXT_LENGTH} characters.`,
+    );
+  }
+
+  return normalized;
 }
 
-function extractUsage(
-  response: {
-    usage?: {
-      input_tokens?: number
-      output_tokens?: number
-      total_tokens?: number
-    } | null
-  },
-) {
+function extractUsage(response: {
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+  } | null;
+}) {
   return {
-    inputTokens:
-      response.usage?.input_tokens ??
-      null,
-
-    outputTokens:
-      response.usage?.output_tokens ??
-      null,
-
-    totalTokens:
-      response.usage?.total_tokens ??
-      null,
-  }
+    inputTokens: response.usage?.input_tokens ?? null,
+    outputTokens: response.usage?.output_tokens ?? null,
+    totalTokens: response.usage?.total_tokens ?? null,
+  };
 }
 
 /**
- * Run the KoniqTech AI CRM assistant.
+ * Run the KoniqTech AI assistant or a read-only AI workforce task.
  *
  * Server-side only.
  *
  * Responsibilities:
- * - validate OpenAI configuration
- * - build organization-scoped CRM context
+ * - validate OpenAI configuration and request size
+ * - build organization-scoped CRM context when requested
  * - send protected instructions to OpenAI
  * - return normalized AI output
  * - calculate estimated AI cost
  * - return token usage for centralized accounting
+ *
+ * This function does not execute CRM tools or external actions.
  */
 export async function runAiCore({
   prompt,
@@ -170,47 +182,20 @@ export async function runAiCore({
   crmContext,
   systemInstructions,
 }: RunAiCoreOptions): Promise<AiCoreResult> {
-  const question =
-    sanitizePrompt(prompt)
+  const question = validatePrompt(prompt);
+  const selectedModel = normalizeModel(model);
 
-  if (!question) {
-    throw new Error(
-      "AI prompt cannot be empty.",
-    )
-  }
-
-  const client =
-    getOpenAIClient()
-
-  const selectedModel =
-    normalizeModel(model)
-
-  // --------------------------------------------------
-  // CRM CONTEXT
-  // --------------------------------------------------
-
-  let contextText =
-    crmContext?.trim() || ""
+  let contextText = crmContext?.trim() || "";
 
   if (!contextText && orgId) {
-    const context =
-      await buildCrmContext(orgId)
-
-    contextText =
-      formatCrmContext(context)
+    const context = await buildCrmContext(orgId);
+    contextText = formatCrmContext(context);
   }
 
-  // --------------------------------------------------
-  // SYSTEM INSTRUCTIONS
-  // --------------------------------------------------
+  contextText = validateCrmContext(contextText);
 
   const instructions =
-    systemInstructions?.trim() ||
-    DEFAULT_SYSTEM_INSTRUCTIONS
-
-  // --------------------------------------------------
-  // USER INPUT
-  // --------------------------------------------------
+    systemInstructions?.trim() || DEFAULT_SYSTEM_INSTRUCTIONS;
 
   const input = contextText
     ? `
@@ -239,103 +224,64 @@ ${question}
 No CRM context was supplied for this request.
 
 Do not invent CRM information.
-`
+`;
 
-  // --------------------------------------------------
-  // OPENAI RESPONSES API
-  // --------------------------------------------------
+  // Validate the final combined input as well. This catches CRM-context
+  // overhead and prevents an oversized request from reaching the provider.
+  if (input.length > MAX_INPUT_LENGTH) {
+    throw new Error(
+      `Combined AI input cannot exceed ${MAX_INPUT_LENGTH} characters. ` +
+        "Shorten the task or supplied context and try again.",
+    );
+  }
+
+  const client = getOpenAIClient();
 
   try {
-    const response =
-      await client.responses.create({
-        model: selectedModel,
-
-        instructions,
-
-        input,
-
-        max_output_tokens: 2000,
-      })
+    const response = await client.responses.create({
+      model: selectedModel,
+      instructions,
+      input,
+      max_output_tokens: 2000,
+    });
 
     const answer =
       response.output_text?.trim() ||
-      "I could not generate an answer for that request."
+      "I could not generate an answer for that request.";
 
-    const usage =
-      extractUsage(response)
+    const usage = extractUsage(response);
 
-    // ------------------------------------------------
-    // COST CALCULATION
-    // ------------------------------------------------
-    //
-    // Current AI pricing is calculated from:
-    // - model
-    // - input tokens
-    // - output tokens
-    //
-    // Cached input tokens are currently zero because
-    // the core does not yet expose cached-token usage.
-    //
+    const cost = calculateAiCost({
+      model: selectedModel,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cachedInputTokens: 0,
+    });
 
-    const cost =
-      calculateAiCost({
-        model: selectedModel,
-
-        inputTokens:
-          usage.inputTokens,
-
-        outputTokens:
-          usage.outputTokens,
-
-        cachedInputTokens:
-          0,
-      })
-
-    const estimatedCost =
-      roundAiCost(
-        cost.totalCost,
-      )
+    // Unknown models must not be reported as free. The pricing module marks
+    // whether it has a verified rate; preserve null when it does not.
+    const estimatedCost = cost.pricingKnown
+      ? roundAiCost(cost.totalCost)
+      : null;
 
     return {
       answer,
-
-      // Compatibility alias for future API/UI code.
       text: answer,
-
-      model:
-        selectedModel,
-
-      inputTokens:
-        usage.inputTokens,
-
-      outputTokens:
-        usage.outputTokens,
-
-      totalTokens:
-        usage.totalTokens,
-
+      model: selectedModel,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
       estimatedCost,
-
-      requestId:
-        response.id || null,
-    }
+      requestId: response.id || null,
+    };
   } catch (error) {
-    console.error(
-      "[KoniqTech AI] OpenAI request failed:",
-      error,
-    )
+    console.error("[KoniqTech AI] OpenAI request failed:", error);
 
-    if (
-      error instanceof Error
-    ) {
-      throw new Error(
-        `AI request failed: ${error.message}`,
-      )
+    if (error instanceof Error) {
+      throw new Error(`AI request failed: ${error.message}`);
     }
 
-    throw new Error(
-      "AI request failed.",
-    )
+    throw new Error("AI request failed.");
   }
 }
 
@@ -343,12 +289,12 @@ Do not invent CRM information.
  * Returns the default AI system instructions.
  */
 export function getDefaultAiSystemInstructions(): string {
-  return DEFAULT_SYSTEM_INSTRUCTIONS
+  return DEFAULT_SYSTEM_INSTRUCTIONS;
 }
 
 /**
  * Returns the default AI model.
  */
 export function getDefaultAiModel(): string {
-  return DEFAULT_MODEL
+  return DEFAULT_MODEL;
 }

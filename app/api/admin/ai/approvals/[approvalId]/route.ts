@@ -9,6 +9,14 @@ type RouteContext = {
   params: Promise<{ approvalId: string }>;
 };
 
+type SessionUser = {
+  id?: string;
+  orgId?: string;
+  role?: string;
+  status?: string;
+  accountType?: string;
+};
+
 function errorResponse(message: string, status: number, code: string) {
   return NextResponse.json(
     { success: false, error: message, code },
@@ -58,33 +66,89 @@ function effectiveStatus(approval: {
   return approval.status;
 }
 
+async function authorizeAdmin() {
+  const session = await auth();
+  const user = session?.user as SessionUser | undefined;
+
+  if (!user?.id) {
+    return {
+      user: null,
+      response: errorResponse(
+        "Authentication is required.",
+        401,
+        "UNAUTHENTICATED",
+      ),
+    };
+  }
+
+  if (String(user.accountType ?? "").toLowerCase() !== "internal") {
+    return {
+      user: null,
+      response: errorResponse(
+        "This account cannot access AI approval requests.",
+        403,
+        "FORBIDDEN_ACCOUNT",
+      ),
+    };
+  }
+
+  if (String(user.status ?? "").toLowerCase() !== "active") {
+    return {
+      user: null,
+      response: errorResponse(
+        "Your user account is not active.",
+        403,
+        "INACTIVE_ACCOUNT",
+      ),
+    };
+  }
+
+  const orgId = typeof user.orgId === "string" ? user.orgId.trim() : "";
+  if (!orgId) {
+    return {
+      user: null,
+      response: errorResponse(
+        "An organization account is required.",
+        403,
+        "ORGANIZATION_REQUIRED",
+      ),
+    };
+  }
+
+  const role = String(user.role ?? "").toLowerCase();
+  if (role !== "super_admin" && role !== "owner") {
+    return {
+      user: null,
+      response: errorResponse(
+        "You do not have permission to view this approval.",
+        403,
+        "FORBIDDEN",
+      ),
+    };
+  }
+
+  return {
+    user: { ...user, orgId },
+    response: null,
+  };
+}
+
 export async function GET(
   _request: NextRequest,
   { params }: RouteContext,
 ) {
   try {
-    const session = await auth();
-    const user = session?.user;
+    const { user, response } = await authorizeAdmin();
 
-    if (!user?.id || !user.orgId) {
-      return errorResponse(
-        "Authentication is required.",
-        401,
-        "UNAUTHENTICATED",
-      );
+    if (response || !user) {
+      return response;
     }
 
-    const role = String(user.role ?? "").toLowerCase();
-    if (role !== "super_admin" && role !== "owner") {
-      return errorResponse(
-        "You do not have permission to view this approval.",
-        403,
-        "FORBIDDEN",
-      );
-    }
+    const { approvalId: rawApprovalId } = await params;
+    const approvalId =
+      typeof rawApprovalId === "string" ? rawApprovalId.trim() : "";
 
-    const { approvalId } = await params;
-    if (!approvalId || typeof approvalId !== "string") {
+    if (!approvalId || approvalId.length > 191) {
       return errorResponse(
         "A valid approval ID is required.",
         400,
@@ -92,10 +156,12 @@ export async function GET(
       );
     }
 
+    const orgId = user.orgId;
+
     const approval = await prisma.aiApproval.findFirst({
       where: {
         id: approvalId,
-        orgId: user.orgId,
+        orgId,
       },
     });
 
@@ -110,7 +176,7 @@ export async function GET(
         ? prisma.aiAgent.findFirst({
             where: {
               id: agentId,
-              orgId: user.orgId,
+              orgId,
             },
             select: {
               id: true,
@@ -125,7 +191,7 @@ export async function GET(
         : Promise.resolve(null),
       prisma.auditLog.findMany({
         where: {
-          orgId: user.orgId,
+          orgId,
           entity: "AiApproval",
           entityId: approval.id,
         },
@@ -155,6 +221,8 @@ export async function GET(
         status === "approved" &&
         executionStatus === "not_started" &&
         Boolean(agent?.id && agent.status === "active" && agent.canAct),
+      // Failed or ambiguous executions must be reconciled, never retried
+      // automatically from this detail endpoint.
       canRetry: false,
     };
 

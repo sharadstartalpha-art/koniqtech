@@ -50,6 +50,11 @@ export type ApprovalExecutionFailureCode =
   | "ACTION_NOT_ALLOWED"
   | "ACTION_FAILED";
 
+export type ApprovalExecutionFailureStage =
+  | "pre_execution_validation"
+  | "handler_execution"
+  | "handler_result_validation";
+
 export type ApprovalExecutionOutcome =
   | {
       ok: true;
@@ -61,6 +66,12 @@ export type ApprovalExecutionOutcome =
       ok: false;
       code: ApprovalExecutionFailureCode;
       error: string;
+      failureStage: ApprovalExecutionFailureStage;
+      /**
+       * True means the handler may have performed a side effect before the
+       * failure was observed. Callers must not automatically retry such work.
+       */
+      sideEffectMayHaveOccurred: boolean;
     };
 
 type RegisteredAction = Readonly<{
@@ -126,10 +137,14 @@ function validateContext(
  * Accept only JSON-compatible values. This rejects Dates, class instances,
  * functions, symbols, bigint, circular references, non-finite numbers,
  * excessive nesting, and prototype-sensitive property names.
+ *
+ * The node counter is shared across the entire traversal so a wide object
+ * cannot bypass MAX_JSON_NODES by placing values in separate branches.
  */
 function validateJsonValue(
   value: unknown,
-  state: { nodes: number; ancestors: Set<object>; depth: number },
+  state: { nodes: number; ancestors: Set<object> },
+  depth = 0,
 ): string | null {
   state.nodes += 1;
 
@@ -137,7 +152,7 @@ function validateJsonValue(
     return "The payload contains too many values.";
   }
 
-  if (state.depth > MAX_JSON_DEPTH) {
+  if (depth > MAX_JSON_DEPTH) {
     return "The payload is nested too deeply.";
   }
 
@@ -150,7 +165,9 @@ function validateJsonValue(
   }
 
   if (typeof value === "number") {
-    return Number.isFinite(value) ? null : "The payload contains an invalid number.";
+    return Number.isFinite(value)
+      ? null
+      : "The payload contains an invalid number.";
   }
 
   if (Array.isArray(value)) {
@@ -159,16 +176,16 @@ function validateJsonValue(
     }
 
     state.ancestors.add(value);
+
     for (const item of value) {
-      const error = validateJsonValue(item, {
-        ...state,
-        depth: state.depth + 1,
-      });
+      const error = validateJsonValue(item, state, depth + 1);
+
       if (error) {
         state.ancestors.delete(value);
         return error;
       }
     }
+
     state.ancestors.delete(value);
     return null;
   }
@@ -189,10 +206,7 @@ function validateJsonValue(
       return "The payload contains a prohibited property name.";
     }
 
-    const error = validateJsonValue(child, {
-      ...state,
-      depth: state.depth + 1,
-    });
+    const error = validateJsonValue(child, state, depth + 1);
 
     if (error) {
       state.ancestors.delete(value);
@@ -212,6 +226,33 @@ function serializedByteLength(value: unknown): number {
   } catch {
     return Number.POSITIVE_INFINITY;
   }
+}
+
+/**
+ * Recursively freezes a defensive JSON copy. The input has already passed
+ * JSON validation, so it cannot contain cycles or non-plain object instances.
+ */
+function deepFreezeJson<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      deepFreezeJson(item);
+    }
+    return Object.freeze(value) as T;
+  }
+
+  if (isPlainObject(value)) {
+    for (const child of Object.values(value)) {
+      deepFreezeJson(child);
+    }
+    return Object.freeze(value) as T;
+  }
+
+  // Defensive fallback. Validated JSON should never reach this branch.
+  return Object.freeze(value) as T;
 }
 
 function sanitizeResult(
@@ -236,7 +277,6 @@ function sanitizeResult(
   const dataError = validateJsonValue(result.data, {
     nodes: 0,
     ancestors: new Set<object>(),
-    depth: 0,
   });
 
   if (dataError || serializedByteLength(result.data) > MAX_RESULT_BYTES) {
@@ -250,6 +290,7 @@ function sanitizeResult(
       string,
       unknown
     >;
+
     return {
       message: result.message.trim(),
       data: copied,
@@ -344,6 +385,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_CONTEXT",
       error: contextError,
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -352,6 +395,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_ACTION",
       error: "A valid approved action is required.",
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -362,6 +407,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_ACTION",
       error: "The approval contains an invalid action type.",
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -374,6 +421,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_ACTION",
       error: "The action description is missing or exceeds the allowed length.",
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -382,13 +431,14 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_PAYLOAD",
       error: "The action payload must be a plain JSON object.",
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
   const payloadError = validateJsonValue(args.action.payload, {
     nodes: 0,
     ancestors: new Set<object>(),
-    depth: 0,
   });
 
   if (payloadError) {
@@ -396,6 +446,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_PAYLOAD",
       error: payloadError,
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -406,6 +458,8 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "ACTION_NOT_ALLOWED",
       error: `Action "${actionType}" is not enabled. No reviewed server-side handler is registered.`,
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -418,22 +472,27 @@ export async function executeApprovedAction(args: {
       ok: false,
       code: "INVALID_PAYLOAD",
       error: `The action payload exceeds the ${maxPayloadBytes}-byte limit.`,
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
-  // Pass defensive copies to the handler and freeze the top-level context
-  // and payload. Nested values are copied so they cannot mutate caller data.
+  // Pass a defensive deep-frozen copy to the handler. This prevents nested
+  // objects and arrays from being changed during handler execution.
   let handlerPayload: Record<string, unknown>;
 
   try {
     handlerPayload = JSON.parse(
       JSON.stringify(args.action.payload),
     ) as Record<string, unknown>;
+    deepFreezeJson(handlerPayload);
   } catch {
     return {
       ok: false,
       code: "INVALID_PAYLOAD",
       error: "The action payload could not be safely copied.",
+      failureStage: "pre_execution_validation",
+      sideEffectMayHaveOccurred: false,
     };
   }
 
@@ -444,37 +503,46 @@ export async function executeApprovedAction(args: {
     locationId: args.context.locationId,
   });
 
+  let rawResult: ApprovalActionResult;
+
   try {
-    const rawResult = await definition.handler({
+    rawResult = await definition.handler({
       context: handlerContext,
       description: args.action.description.trim(),
-      payload: Object.freeze(handlerPayload),
+      payload: handlerPayload,
     });
-
-    const safeResult = sanitizeResult(rawResult);
-
-    if (!safeResult) {
-      return {
-        ok: false,
-        code: "ACTION_FAILED",
-        error: "The action handler returned an invalid or oversized result.",
-      };
-    }
-
-    return {
-      ok: true,
-      actionType,
-      message: safeResult.message,
-      ...(safeResult.data ? { data: safeResult.data } : {}),
-    };
   } catch {
-    // Do not expose database errors, provider responses, secrets, or stack
-    // traces to the caller. The API route records this safe failure message.
+    // A handler may have completed a database/provider side effect before it
+    // throws. Treat the outcome as uncertain and never automatically retry it.
     return {
       ok: false,
       code: "ACTION_FAILED",
       error:
-        "The approved action handler failed. Review server logs and the execution record before retrying.",
+        "The approved action handler failed. A side effect may have occurred; review server logs and the execution record before taking further action.",
+      failureStage: "handler_execution",
+      sideEffectMayHaveOccurred: true,
     };
   }
+
+  const safeResult = sanitizeResult(rawResult);
+
+  if (!safeResult) {
+    // The handler returned, but its result was invalid. It may already have
+    // completed its side effect, so callers must treat this as uncertain.
+    return {
+      ok: false,
+      code: "ACTION_FAILED",
+      error:
+        "The action handler returned an invalid or oversized result. A side effect may have occurred; review the execution record before taking further action.",
+      failureStage: "handler_result_validation",
+      sideEffectMayHaveOccurred: true,
+    };
+  }
+
+  return {
+    ok: true,
+    actionType,
+    message: safeResult.message,
+    ...(safeResult.data ? { data: safeResult.data } : {}),
+  };
 }

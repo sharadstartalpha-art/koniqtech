@@ -13,6 +13,7 @@ type SessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 function getPayloadAgentId(payload: unknown): string | null {
@@ -41,6 +42,74 @@ function getPayloadAgentId(payload: unknown): string | null {
   return null;
 }
 
+async function authorizeAdmin() {
+  const session = await auth();
+  const user = session?.user as SessionUser | undefined;
+
+  if (!user?.id) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Unauthorized." },
+        { status: 401 },
+      ),
+    };
+  }
+
+  if (String(user.accountType ?? "").toLowerCase() !== "internal") {
+    return {
+      user: null,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "This account cannot reject AI approval requests.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+
+  if (String(user.status ?? "").toLowerCase() !== "active") {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Your user account is not active." },
+        { status: 403 },
+      ),
+    };
+  }
+
+  const orgId = typeof user.orgId === "string" ? user.orgId.trim() : "";
+  if (!orgId) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "An organization account is required." },
+        { status: 403 },
+      ),
+    };
+  }
+
+  const role = String(user.role ?? "").toLowerCase();
+  if (role !== "super_admin" && role !== "owner") {
+    return {
+      user: null,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "You do not have permission to reject AI actions.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+
+  return {
+    user: { ...user, orgId },
+    response: null,
+  };
+}
+
 /**
  * POST /api/admin/ai/approvals/[approvalId]/reject
  *
@@ -49,58 +118,40 @@ function getPayloadAgentId(payload: unknown): string | null {
  */
 export async function POST(
   _request: NextRequest,
-  context: RouteContext
+  context: RouteContext,
 ) {
   try {
-    const session = await auth();
-    const user = session?.user as SessionUser | undefined;
+    const { user, response } = await authorizeAdmin();
 
-    if (!user?.id || !user.orgId) {
+    if (response || !user) {
+      return response;
+    }
+
+    // The parameter name must match the dynamic folder: [approvalId].
+    const { approvalId: rawApprovalId } = await context.params;
+    const approvalId =
+      typeof rawApprovalId === "string" ? rawApprovalId.trim() : "";
+
+    if (!approvalId || approvalId.length > 191) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized." },
-        { status: 401 }
+        { success: false, error: "A valid approval ID is required." },
+        { status: 400 },
       );
     }
 
-    const role = String(user.role || "").toLowerCase();
-
-    if (role !== "super_admin" && role !== "owner") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "You do not have permission to reject AI actions.",
-        },
-        { status: 403 }
-      );
-    }
-
-    if (user.status && user.status.toLowerCase() !== "active") {
-      return NextResponse.json(
-        { success: false, error: "Your user account is not active." },
-        { status: 403 }
-      );
-    }
-
-    const { approvalId } = await context.params;
-
-    if (!approvalId) {
-      return NextResponse.json(
-        { success: false, error: "Approval ID is required." },
-        { status: 400 }
-      );
-    }
+    const orgId = user.orgId;
 
     const approval = await prisma.aiApproval.findFirst({
       where: {
         id: approvalId,
-        orgId: user.orgId,
+        orgId,
       },
     });
 
     if (!approval) {
       return NextResponse.json(
         { success: false, error: "Approval request not found." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -111,18 +162,20 @@ export async function POST(
           error: `This approval request is already ${approval.status}.`,
           status: approval.status,
         },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
     const now = new Date();
 
     if (approval.expiresAt && approval.expiresAt.getTime() <= now.getTime()) {
+      // Compare-and-set avoids overwriting a concurrent approval/rejection.
       await prisma.aiApproval.updateMany({
         where: {
           id: approval.id,
-          orgId: user.orgId,
+          orgId,
           status: "pending",
+          expiresAt: { lte: now },
         },
         data: {
           status: "expired",
@@ -135,22 +188,22 @@ export async function POST(
           error: "This approval request has expired.",
           status: "expired",
         },
-        { status: 410 }
+        { status: 410 },
       );
     }
 
     const agentId = getPayloadAgentId(approval.payload);
 
     // The agent association is optional for older/manual approval records.
-    // If present, verify it belongs to this organization before recording
-    // the decision. Rejection is allowed even if the agent is inactive.
+    // If present, verify organization ownership. Rejection remains allowed
+    // even if the associated agent is inactive.
     let agent: { id: string; name: string } | null = null;
 
     if (agentId) {
       const foundAgent = await prisma.aiAgent.findFirst({
         where: {
           id: agentId,
-          orgId: user.orgId,
+          orgId,
         },
         select: {
           id: true,
@@ -162,9 +215,10 @@ export async function POST(
         return NextResponse.json(
           {
             success: false,
-            error: "The AI agent associated with this approval could not be found in your organization.",
+            error:
+              "The AI agent associated with this approval could not be found in your organization.",
           },
-          { status: 409 }
+          { status: 409 },
         );
       }
 
@@ -175,12 +229,10 @@ export async function POST(
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      // Conditional update prevents two administrators from changing
-      // the same pending approval concurrently.
       const updated = await tx.aiApproval.updateMany({
         where: {
           id: approval.id,
-          orgId: user.orgId,
+          orgId,
           status: "pending",
           OR: [
             { expiresAt: null },
@@ -199,7 +251,7 @@ export async function POST(
 
       await tx.auditLog.create({
         data: {
-          orgId: user.orgId!,
+          orgId,
           userId: user.id!,
           action: "AI_APPROVAL_REJECTED",
           entity: "AiApproval",
@@ -228,15 +280,17 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
-          error: "This approval was changed by another request or is no longer eligible for rejection.",
+          error:
+            "This approval was changed by another request or is no longer eligible for rejection.",
         },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
     return NextResponse.json({
       success: true,
-      message: "Approval request rejected successfully. No action was executed.",
+      message:
+        "Approval request rejected successfully. No action was executed.",
       approval: result,
       agent,
       execution: {
@@ -246,7 +300,7 @@ export async function POST(
   } catch (error) {
     console.error(
       "POST /api/admin/ai/approvals/[approvalId]/reject error:",
-      error
+      error,
     );
 
     return NextResponse.json(
@@ -254,7 +308,7 @@ export async function POST(
         success: false,
         error: "Unable to reject this approval request.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

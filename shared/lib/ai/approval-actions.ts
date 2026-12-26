@@ -107,12 +107,34 @@ function requiredLeadStatus(value: unknown): LeadStatus {
   return value as LeadStatus;
 }
 
+/**
+ * Resolve the effective location without allowing an approved location scope
+ * to be widened or changed by the action payload.
+ *
+ * When the approval is location-scoped, the payload may omit locationId or
+ * repeat the exact approved location. A different location is rejected.
+ *
+ * When the approval is not location-scoped, the payload must explicitly
+ * provide a locationId. In both cases, the location must still be active and
+ * belong to the same organization at execution time.
+ */
 async function resolveLocationId(
   context: { orgId: string; locationId: string | null },
   payload: JsonObject,
 ): Promise<string> {
-  const requestedLocationId =
-    optionalString(payload, "locationId", 128) ?? context.locationId;
+  const payloadLocationId = optionalString(payload, "locationId", 128);
+
+  if (
+    context.locationId &&
+    payloadLocationId &&
+    payloadLocationId !== context.locationId
+  ) {
+    throw new Error(
+      "The requested location does not match the location authorized by this approval.",
+    );
+  }
+
+  const requestedLocationId = context.locationId ?? payloadLocationId;
 
   if (!requestedLocationId) {
     throw new Error(
@@ -157,6 +179,10 @@ const createLeadHandler: ApprovalActionHandler = async ({
 
   if (!email && !phone) {
     throw new Error("Provide at least an email address or phone number.");
+  }
+
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("email must be a valid email address.");
   }
 
   if (

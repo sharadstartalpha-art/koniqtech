@@ -43,9 +43,9 @@ async function getAdminContext() {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: jsonError("Super Admin access is required.", 403),
+      response: jsonError("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -66,14 +66,16 @@ async function getAdminContext() {
 
 async function getAgentId(context: RouteContext) {
   const params = await context.params;
-  return typeof params?.id === "string" ? params.id.trim() : "";
+  const id = typeof params?.id === "string" ? params.id.trim() : "";
+  return id && id.length <= 191 ? id : "";
 }
 
 /**
  * POST /api/admin/ai/agents/[id]/deactivate
  *
- * Immediately disables the agent at the workforce configuration level.
- * This does not delete the agent, its tools, workflows, or execution history.
+ * Disables the agent for new workforce tasks and restores safe permission
+ * defaults. The status change and audit record are committed together.
+ * Existing provider requests are not cancelled by this endpoint.
  */
 export async function POST(_request: Request, context: RouteContext) {
   try {
@@ -82,61 +84,117 @@ export async function POST(_request: Request, context: RouteContext) {
 
     const agentId = await getAgentId(context);
     if (!agentId) {
-      return jsonError("Agent ID is required.", 400, "MISSING_AGENT_ID");
+      return jsonError("A valid agent ID is required.", 400, "MISSING_AGENT_ID");
     }
 
-    const existing = await prisma.aiAgent.findFirst({
-      where: {
-        id: agentId,
-        orgId: admin.orgId,
-      },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        status: true,
-        requiresApproval: true,
-        canAct: true,
-        updatedAt: true,
-      },
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.aiAgent.findFirst({
+        where: {
+          id: agentId,
+          orgId: admin.orgId,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          canAct: true,
+          requiresApproval: true,
+        },
+      });
+
+      if (!existing) {
+        return { error: "not_found" as const };
+      }
+
+      const update = await tx.aiAgent.updateMany({
+        where: {
+          id: existing.id,
+          orgId: admin.orgId,
+        },
+        data: {
+          status: "inactive",
+          canAct: false,
+          requiresApproval: true,
+        },
+      });
+
+      if (update.count !== 1) {
+        return { error: "conflict" as const };
+      }
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action: "ai_agent.deactivated",
+          entity: "AiAgent",
+          entityId: existing.id,
+          metadata: {
+            agentName: existing.name,
+            agentSlug: existing.slug,
+            previousStatus: existing.status,
+            newStatus: "inactive",
+            previousCanAct: existing.canAct,
+            canAct: false,
+            previousRequiresApproval: existing.requiresApproval,
+            requiresApproval: true,
+            executionMode: "disabled",
+          },
+        },
+      });
+
+      const agent = await tx.aiAgent.findFirst({
+        where: {
+          id: existing.id,
+          orgId: admin.orgId,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          requiresApproval: true,
+          canAct: true,
+          updatedAt: true,
+        },
+      });
+
+      if (!agent) {
+        return { error: "not_found_after_update" as const };
+      }
+
+      return {
+        error: null,
+        alreadyInactive: existing.status !== "active",
+        agent,
+      };
     });
 
-    if (!existing) {
+    if (result.error === "not_found") {
       return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
     }
 
-    if (existing.status !== "active") {
-      return NextResponse.json({
-        success: true,
-        alreadyInactive: true,
-        message: "This AI agent is not currently active.",
-        agent: existing,
-      });
+    if (result.error === "conflict") {
+      return jsonError(
+        "The AI agent could not be deactivated. Refresh and try again.",
+        409,
+        "AGENT_DEACTIVATION_CONFLICT",
+      );
     }
 
-    const agent = await prisma.aiAgent.update({
-      where: { id: existing.id },
-      data: {
-        status: "inactive",
-        canAct: false,
-        requiresApproval: true,
-      },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        status: true,
-        requiresApproval: true,
-        canAct: true,
-        updatedAt: true,
-      },
-    });
+    if (result.error === "not_found_after_update") {
+      return jsonError("AI agent was not found after deactivation.", 404);
+    }
 
     return NextResponse.json({
       success: true,
-      message:
-        "AI agent deactivated. It is no longer available for new workforce tasks.",
-      agent,
+      alreadyInactive: result.alreadyInactive,
+      message: result.alreadyInactive
+        ? "AI agent is inactive. Its read-only safety settings have been enforced."
+        : "AI agent deactivated. It is no longer available for new workforce tasks.",
+      agent: result.agent,
+      executionMode: "disabled",
       safety: {
         canAct: false,
         requiresApproval: true,

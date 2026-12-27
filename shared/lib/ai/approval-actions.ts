@@ -8,7 +8,7 @@
  * happens before executeApprovedAction() is called.
  */
 
-import { Industry, LeadStatus } from "@prisma/client";
+import { Industry, LeadStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/shared/lib/prisma";
 import {
   registerApprovalAction,
@@ -19,6 +19,17 @@ type JsonObject = Record<string, unknown>;
 
 const MAX_TEXT = 500;
 const MAX_NOTES = 4_000;
+
+const ALLOWED_LEAD_STATUS_TRANSITIONS: Readonly<
+  Record<LeadStatus, readonly LeadStatus[]>
+> = {
+  [LeadStatus.new]: [LeadStatus.contacted, LeadStatus.lost],
+  [LeadStatus.contacted]: [LeadStatus.estimate, LeadStatus.lost],
+  [LeadStatus.estimate]: [LeadStatus.won, LeadStatus.lost],
+  [LeadStatus.won]: [LeadStatus.converted],
+  [LeadStatus.lost]: [],
+  [LeadStatus.converted]: [],
+};
 
 function isPlainObject(value: unknown): value is JsonObject {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -110,13 +121,6 @@ function requiredLeadStatus(value: unknown): LeadStatus {
 /**
  * Resolve the effective location without allowing an approved location scope
  * to be widened or changed by the action payload.
- *
- * When the approval is location-scoped, the payload may omit locationId or
- * repeat the exact approved location. A different location is rejected.
- *
- * When the approval is not location-scoped, the payload must explicitly
- * provide a locationId. In both cases, the location must still be active and
- * belong to the same organization at execution time.
  */
 async function resolveLocationId(
   context: { orgId: string; locationId: string | null },
@@ -160,6 +164,50 @@ async function resolveLocationId(
   return location.id;
 }
 
+/**
+ * Best-effort duplicate check within the same organization and location.
+ * This prevents ordinary repeat submissions, but a database-level unique
+ * constraint or idempotency key is required to eliminate concurrent races.
+ */
+async function findPotentialDuplicateLead(args: {
+  orgId: string;
+  locationId: string;
+  email?: string;
+  phone?: string;
+}) {
+  const conditions: Prisma.LeadWhereInput[] = [];
+
+  if (args.email) {
+    conditions.push({
+      email: {
+        equals: args.email,
+        mode: "insensitive",
+      },
+    });
+  }
+
+  if (args.phone) {
+    conditions.push({ phone: args.phone });
+  }
+
+  if (conditions.length === 0) return null;
+
+  return prisma.lead.findFirst({
+    where: {
+      orgId: args.orgId,
+      locationId: args.locationId,
+      OR: conditions,
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+    },
+  });
+}
+
 const createLeadHandler: ApprovalActionHandler = async ({
   context,
   payload,
@@ -168,7 +216,7 @@ const createLeadHandler: ApprovalActionHandler = async ({
 
   const firstName = requiredString(payload, "firstName", 120);
   const lastName = optionalString(payload, "lastName", 120);
-  const email = optionalString(payload, "email", 254);
+  const email = optionalString(payload, "email", 254)?.toLowerCase();
   const phone = optionalString(payload, "phone", 40);
   const companyName = optionalString(payload, "companyName", 180);
   const address = optionalString(payload, "address", 500);
@@ -193,6 +241,19 @@ const createLeadHandler: ApprovalActionHandler = async ({
       payload.budget < 0)
   ) {
     throw new Error("budget must be a non-negative finite number.");
+  }
+
+  const duplicate = await findPotentialDuplicateLead({
+    orgId: context.orgId,
+    locationId,
+    email,
+    phone,
+  });
+
+  if (duplicate) {
+    throw new Error(
+      `A possible duplicate lead already exists in this location (lead ID: ${duplicate.id}). Review that record instead of creating another lead.`,
+    );
   }
 
   const lead = await prisma.lead.create({
@@ -254,7 +315,7 @@ const updateLeadStatusHandler: ApprovalActionHandler = async ({
   payload,
 }) => {
   const leadId = requiredString(payload, "leadId", 128);
-  const status = requiredLeadStatus(payload.status);
+  const requestedStatus = requiredLeadStatus(payload.status);
   const locationId = await resolveLocationId(context, payload);
 
   const existing = await prisma.lead.findFirst({
@@ -275,16 +336,29 @@ const updateLeadStatusHandler: ApprovalActionHandler = async ({
     throw new Error("Lead not found in the approved organization location.");
   }
 
-  if (existing.status === status) {
+  if (existing.status === requestedStatus) {
     return {
-      message: `Lead status is already "${status}". No change was necessary.`,
+      message: `Lead status is already "${requestedStatus}". No change was necessary.`,
       data: {
         leadId: existing.id,
         previousStatus: existing.status,
-        status,
+        status: requestedStatus,
         unchanged: true,
       },
     };
+  }
+
+  const allowedNextStatuses =
+    ALLOWED_LEAD_STATUS_TRANSITIONS[existing.status] ?? [];
+
+  if (!allowedNextStatuses.includes(requestedStatus)) {
+    const allowed = allowedNextStatuses.length
+      ? allowedNextStatuses.join(", ")
+      : "none (this is a terminal status)";
+
+    throw new Error(
+      `The transition from "${existing.status}" to "${requestedStatus}" is not allowed. Permitted next status values: ${allowed}.`,
+    );
   }
 
   const update = await prisma.lead.updateMany({
@@ -294,7 +368,7 @@ const updateLeadStatusHandler: ApprovalActionHandler = async ({
       locationId,
       status: existing.status,
     },
-    data: { status },
+    data: { status: requestedStatus },
   });
 
   if (update.count !== 1) {
@@ -304,11 +378,11 @@ const updateLeadStatusHandler: ApprovalActionHandler = async ({
   }
 
   return {
-    message: `Lead "${[existing.firstName, existing.lastName].filter(Boolean).join(" ")}" status changed from "${existing.status}" to "${status}".`,
+    message: `Lead "${[existing.firstName, existing.lastName].filter(Boolean).join(" ")}" status changed from "${existing.status}" to "${requestedStatus}".`,
     data: {
       leadId: existing.id,
       previousStatus: existing.status,
-      status,
+      status: requestedStatus,
       unchanged: false,
     },
   };

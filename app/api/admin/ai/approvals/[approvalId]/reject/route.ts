@@ -16,6 +16,17 @@ type SessionUser = {
   accountType?: string;
 };
 
+function jsonError(message: string, status: number, extra?: Record<string, unknown>) {
+  return NextResponse.json(
+    { success: false, error: message, ...extra },
+    { status },
+  );
+}
+
+function normalize(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
 function getPayloadAgentId(payload: unknown): string | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return null;
@@ -23,7 +34,11 @@ function getPayloadAgentId(payload: unknown): string | null {
 
   const data = payload as Record<string, unknown>;
 
-  if (typeof data.agentId === "string" && data.agentId.trim()) {
+  if (
+    typeof data.agentId === "string" &&
+    data.agentId.trim() &&
+    data.agentId.trim().length <= 191
+  ) {
     return data.agentId.trim();
   }
 
@@ -34,7 +49,11 @@ function getPayloadAgentId(payload: unknown): string | null {
   ) {
     const agentData = data.agent as Record<string, unknown>;
 
-    if (typeof agentData.id === "string" && agentData.id.trim()) {
+    if (
+      typeof agentData.id === "string" &&
+      agentData.id.trim() &&
+      agentData.id.trim().length <= 191
+    ) {
       return agentData.id.trim();
     }
   }
@@ -46,36 +65,27 @@ async function authorizeAdmin() {
   const session = await auth();
   const user = session?.user as SessionUser | undefined;
 
-  if (!user?.id) {
+  if (!user?.id || !user.id.trim()) {
     return {
       user: null,
-      response: NextResponse.json(
-        { success: false, error: "Unauthorized." },
-        { status: 401 },
+      response: jsonError("Authentication is required.", 401),
+    };
+  }
+
+  if (normalize(user.accountType) !== "internal") {
+    return {
+      user: null,
+      response: jsonError(
+        "This account cannot reject AI approval requests.",
+        403,
       ),
     };
   }
 
-  if (String(user.accountType ?? "").toLowerCase() !== "internal") {
+  if (normalize(user.status) !== "active") {
     return {
       user: null,
-      response: NextResponse.json(
-        {
-          success: false,
-          error: "This account cannot reject AI approval requests.",
-        },
-        { status: 403 },
-      ),
-    };
-  }
-
-  if (String(user.status ?? "").toLowerCase() !== "active") {
-    return {
-      user: null,
-      response: NextResponse.json(
-        { success: false, error: "Your user account is not active." },
-        { status: 403 },
-      ),
+      response: jsonError("Your user account is not active.", 403),
     };
   }
 
@@ -83,29 +93,23 @@ async function authorizeAdmin() {
   if (!orgId) {
     return {
       user: null,
-      response: NextResponse.json(
-        { success: false, error: "An organization account is required." },
-        { status: 403 },
-      ),
+      response: jsonError("An organization account is required.", 403),
     };
   }
 
-  const role = String(user.role ?? "").toLowerCase();
+  const role = normalize(user.role);
   if (role !== "super_admin" && role !== "owner") {
     return {
       user: null,
-      response: NextResponse.json(
-        {
-          success: false,
-          error: "You do not have permission to reject AI actions.",
-        },
-        { status: 403 },
+      response: jsonError(
+        "You do not have permission to reject AI actions.",
+        403,
       ),
     };
   }
 
   return {
-    user: { ...user, orgId },
+    user: { ...user, id: user.id.trim(), orgId },
     response: null,
   };
 }
@@ -133,10 +137,7 @@ export async function POST(
       typeof rawApprovalId === "string" ? rawApprovalId.trim() : "";
 
     if (!approvalId || approvalId.length > 191) {
-      return NextResponse.json(
-        { success: false, error: "A valid approval ID is required." },
-        { status: 400 },
-      );
+      return jsonError("A valid approval ID is required.", 400);
     }
 
     const orgId = user.orgId;
@@ -149,28 +150,23 @@ export async function POST(
     });
 
     if (!approval) {
-      return NextResponse.json(
-        { success: false, error: "Approval request not found." },
-        { status: 404 },
-      );
+      return jsonError("Approval request not found.", 404);
     }
 
     if (approval.status !== "pending") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `This approval request is already ${approval.status}.`,
-          status: approval.status,
-        },
-        { status: 409 },
+      return jsonError(
+        `This approval request is already ${approval.status}.`,
+        409,
+        { status: approval.status },
       );
     }
 
     const now = new Date();
 
     if (approval.expiresAt && approval.expiresAt.getTime() <= now.getTime()) {
-      // Compare-and-set avoids overwriting a concurrent approval/rejection.
-      await prisma.aiApproval.updateMany({
+      // Expire only if it is still pending and expired. If another request
+      // changed it concurrently, report the actual current state.
+      const expired = await prisma.aiApproval.updateMany({
         where: {
           id: approval.id,
           orgId,
@@ -182,13 +178,23 @@ export async function POST(
         },
       });
 
-      return NextResponse.json(
-        {
-          success: false,
-          error: "This approval request has expired.",
-          status: "expired",
-        },
-        { status: 410 },
+      if (expired.count !== 1) {
+        const latest = await prisma.aiApproval.findFirst({
+          where: { id: approval.id, orgId },
+          select: { status: true },
+        });
+
+        return jsonError(
+          "This approval request changed while it was being processed.",
+          409,
+          { status: latest?.status ?? "unknown" },
+        );
+      }
+
+      return jsonError(
+        "This approval request has expired.",
+        410,
+        { status: "expired" },
       );
     }
 
@@ -212,13 +218,9 @@ export async function POST(
       });
 
       if (!foundAgent) {
-        return NextResponse.json(
-          {
-            success: false,
-            error:
-              "The AI agent associated with this approval could not be found in your organization.",
-          },
-          { status: 409 },
+        return jsonError(
+          "The AI agent associated with this approval could not be found in your organization.",
+          409,
         );
       }
 
@@ -252,7 +254,7 @@ export async function POST(
       await tx.auditLog.create({
         data: {
           orgId,
-          userId: user.id!,
+          userId: user.id,
           action: "AI_APPROVAL_REJECTED",
           entity: "AiApproval",
           entityId: approval.id,
@@ -277,13 +279,15 @@ export async function POST(
     });
 
     if (!result) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "This approval was changed by another request or is no longer eligible for rejection.",
-        },
-        { status: 409 },
+      const latest = await prisma.aiApproval.findFirst({
+        where: { id: approval.id, orgId },
+        select: { status: true },
+      });
+
+      return jsonError(
+        "This approval was changed by another request or is no longer eligible for rejection.",
+        409,
+        { status: latest?.status ?? "unknown" },
       );
     }
 
@@ -303,12 +307,9 @@ export async function POST(
       error,
     );
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Unable to reject this approval request.",
-      },
-      { status: 500 },
+    return jsonError(
+      "Unable to reject this approval request.",
+      500,
     );
   }
 }

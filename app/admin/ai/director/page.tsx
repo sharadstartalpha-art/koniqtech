@@ -60,6 +60,7 @@ export default function AiDirectorPage() {
   const [error, setError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const sendingLock = useRef(false);
 
   const hasConversation = messages.length > 0;
   const greeting = useMemo(
@@ -74,7 +75,9 @@ export default function AiDirectorPage() {
 
   async function sendMessage(text?: string) {
     const prompt = (text ?? input).trim();
-    if (!prompt || sending) return;
+    if (!prompt || sendingLock.current) return;
+
+    sendingLock.current = true;
 
     const userMessage: Message = {
       id: makeId(),
@@ -88,6 +91,7 @@ export default function AiDirectorPage() {
     setInput("");
     setError("");
     setSending(true);
+    requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
 
     try {
       // This endpoint is implemented in the next development step.
@@ -134,6 +138,7 @@ export default function AiDirectorPage() {
       );
     } finally {
       setSending(false);
+      sendingLock.current = false;
       textareaRef.current?.focus();
     }
   }
@@ -186,9 +191,9 @@ export default function AiDirectorPage() {
             <Bot className="h-4 w-4 text-indigo-600" /> Director status
           </div>
           <div className="mt-3 flex items-center gap-2 text-lg font-semibold text-slate-900">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Setup in progress
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Connected
           </div>
-          <p className="mt-1 text-xs text-slate-500">Chat API and data access are being connected.</p>
+          <p className="mt-1 text-xs text-slate-500">Live aggregate business data · advisory mode</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center gap-2 text-sm font-medium text-slate-500">
@@ -333,7 +338,7 @@ export default function AiDirectorPage() {
               </div>
             </div>
             <p className="mt-2 text-center text-[11px] text-slate-400">
-              The Director can recommend actions. Campaign launches, spending and configuration changes will require the appropriate approval.
+              Advisory mode only: the Director cannot launch campaigns, spend money, send messages or change configuration.
             </p>
           </form>
         </div>
@@ -342,7 +347,7 @@ export default function AiDirectorPage() {
       <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-500">
         <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
         <p>
-          Conversation persistence, live CRM reporting and the secured AI response service will be connected in the next implementation steps. This page does not execute campaigns or modify customer records.
+          The Director uses live aggregate platform metrics for its analysis. Conversations currently remain in this page session and are not saved to the database. The Director is read-only and does not execute campaigns or modify customer records.
         </p>
       </div>
     </div>

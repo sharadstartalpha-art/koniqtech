@@ -45,7 +45,10 @@ async function getAdminContext() {
   if (!userId) {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
-  if (role !== "super_admin" || accountType === "partner") {
+  if (
+    role !== "super_admin" ||
+    accountType !== "internal"
+  ) {
     return {
       response: jsonError("Super Admin access is required.", 403),
     } as const;
@@ -78,6 +81,17 @@ function isPlainObject(value: unknown): value is JsonObject {
   );
 }
 
+const ALLOWED_MODELS = [
+  "gpt-5.6-luna",
+  "gpt-5.6-terra",
+  "gpt-5.6-sol",
+] as const;
+
+const MIN_TEMPERATURE = 0;
+const MAX_TEMPERATURE = 1;
+const MIN_MAX_TOKENS = 100;
+const MAX_MAX_TOKENS = 8000;
+
 const agentSelect = {
   id: true,
   orgId: true,
@@ -107,7 +121,9 @@ export async function GET(_request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const id = await getAgentId(context);
-    if (!id) return jsonError("Agent ID is required.", 400);
+    if (!id || id.length > 191) {
+      return jsonError("A valid agent ID is required.", 400);
+    }
 
     const agent = await prisma.aiAgent.findFirst({
       where: { id, orgId: admin.orgId },
@@ -172,7 +188,9 @@ export async function PATCH(request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const id = await getAgentId(context);
-    if (!id) return jsonError("Agent ID is required.", 400);
+    if (!id || id.length > 191) {
+      return jsonError("A valid agent ID is required.", 400);
+    }
 
     let body: unknown;
     try {
@@ -210,7 +228,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     const existing = await prisma.aiAgent.findFirst({
       where: { id, orgId: admin.orgId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, model: true },
     });
     if (!existing) return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
 
@@ -230,8 +248,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (typeof body.name !== "string" || !body.name.trim()) {
         return jsonError("Name must be a non-empty string.", 400);
       }
-      if (body.name.trim().length > 120) {
-        return jsonError("Name cannot exceed 120 characters.", 400);
+      if (body.name.trim().length > 80) {
+        return jsonError("Name cannot exceed 80 characters.", 400);
       }
       data.name = body.name.trim();
     }
@@ -259,6 +277,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       ) {
         return jsonError("Description must be a string or null.", 400);
       }
+      if (typeof body.description === "string" && body.description.trim().length > 500) {
+        return jsonError("Description cannot exceed 500 characters.", 400);
+      }
       data.description =
         typeof body.description === "string"
           ? body.description.trim() || null
@@ -272,6 +293,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       ) {
         return jsonError("Instructions must be a non-empty string.", 400);
       }
+      if (body.instructions.trim().length < 20 || body.instructions.trim().length > 12000) {
+        return jsonError("Instructions must contain 20 to 12,000 characters.", 400);
+      }
       data.instructions = body.instructions.trim();
     }
 
@@ -279,8 +303,24 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (body.model !== null && typeof body.model !== "string") {
         return jsonError("Model must be a string or null.", 400);
       }
-      data.model =
+
+      const requestedModel =
         typeof body.model === "string" ? body.model.trim() || null : null;
+      const isSupportedModel =
+        requestedModel === null ||
+        ALLOWED_MODELS.includes(requestedModel as (typeof ALLOWED_MODELS)[number]);
+      const isUnchangedLegacyModel =
+        requestedModel !== null && requestedModel === (existing.model ?? "");
+
+      if (!isSupportedModel && !isUnchangedLegacyModel) {
+        return jsonError(
+          "Choose GPT-5.6 Luna, Terra, Sol, or keep the existing legacy model unchanged.",
+          400,
+          "UNSUPPORTED_MODEL",
+        );
+      }
+
+      data.model = requestedModel;
     }
 
     if ("temperature" in body) {
@@ -288,10 +328,10 @@ export async function PATCH(request: Request, context: RouteContext) {
         body.temperature !== null &&
         (typeof body.temperature !== "number" ||
           !Number.isFinite(body.temperature) ||
-          body.temperature < 0 ||
-          body.temperature > 2)
+          body.temperature < MIN_TEMPERATURE ||
+          body.temperature > MAX_TEMPERATURE)
       ) {
-        return jsonError("Temperature must be between 0 and 2, or null.", 400);
+        return jsonError("Temperature must be between 0 and 1, or null.", 400);
       }
       data.temperature =
         typeof body.temperature === "number" ? body.temperature : null;
@@ -300,13 +340,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     if ("maxTokens" in body) {
       if (
         body.maxTokens !== null &&
-        (!Number.isInteger(body.maxTokens) ||
-          typeof body.maxTokens !== "number" ||
-          body.maxTokens < 1 ||
-          body.maxTokens > 128000)
+        (typeof body.maxTokens !== "number" ||
+          !Number.isInteger(body.maxTokens) ||
+          body.maxTokens < MIN_MAX_TOKENS ||
+          body.maxTokens > MAX_MAX_TOKENS)
       ) {
         return jsonError(
-          "maxTokens must be an integer between 1 and 128000, or null.",
+          "maxTokens must be a whole number between 100 and 8000, or null.",
           400,
         );
       }
@@ -342,11 +382,23 @@ export async function PATCH(request: Request, context: RouteContext) {
       return jsonError("No valid fields were supplied for update.", 400);
     }
 
-    const agent = await prisma.aiAgent.update({
-      where: { id: existing.id },
-      data,
-      select: agentSelect,
+    const agent = await prisma.$transaction(async (tx) => {
+      const updated = await tx.aiAgent.updateMany({
+        where: { id: existing.id, orgId: admin.orgId },
+        data,
+      });
+
+      if (updated.count !== 1) return null;
+
+      return tx.aiAgent.findFirst({
+        where: { id: existing.id, orgId: admin.orgId },
+        select: agentSelect,
+      });
     });
+
+    if (!agent) {
+      return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
+    }
 
     return NextResponse.json({
       success: true,
@@ -386,33 +438,60 @@ export async function DELETE(_request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const id = await getAgentId(context);
-    if (!id) return jsonError("Agent ID is required.", 400);
+    if (!id || id.length > 191) {
+      return jsonError("A valid agent ID is required.", 400);
+    }
 
-    const existing = await prisma.aiAgent.findFirst({
-      where: { id, orgId: admin.orgId },
-      select: {
-        id: true,
-        name: true,
-        status: true,
-        workflows: {
-          where: { status: "active" },
-          select: { id: true },
-          take: 1,
+    const deletion = await prisma.$transaction(async (tx) => {
+      const existing = await tx.aiAgent.findFirst({
+        where: { id, orgId: admin.orgId },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          workflows: {
+            where: { status: "active" },
+            select: { id: true },
+            take: 1,
+          },
         },
-      },
+      });
+
+      if (!existing) return { error: "not_found" as const };
+      if (existing.status === "active") {
+        return { error: "agent_active" as const };
+      }
+      if (existing.workflows.length > 0) {
+        return { error: "active_workflows" as const };
+      }
+
+      const deleted = await tx.aiAgent.deleteMany({
+        where: {
+          id: existing.id,
+          orgId: admin.orgId,
+          status: { not: "active" },
+        },
+      });
+
+      if (deleted.count !== 1) return { error: "not_found" as const };
+
+      return {
+        error: null,
+        deletedAgent: { id: existing.id, name: existing.name },
+      };
     });
 
-    if (!existing) return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
-
-    if (existing.status === "active") {
+    if (deletion.error === "not_found") {
+      return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
+    }
+    if (deletion.error === "agent_active") {
       return jsonError(
         "Deactivate the agent before deleting it.",
         409,
         "AGENT_MUST_BE_INACTIVE",
       );
     }
-
-    if (existing.workflows.length > 0) {
+    if (deletion.error === "active_workflows") {
       return jsonError(
         "This agent has active workflows. Deactivate those workflows before deleting the agent.",
         409,
@@ -420,18 +499,11 @@ export async function DELETE(_request: Request, context: RouteContext) {
       );
     }
 
-    await prisma.aiAgent.delete({
-      where: { id: existing.id },
-    });
-
     return NextResponse.json({
       success: true,
       message:
         "AI agent deleted. Its tool configuration and linked workflows were removed; execution/tool-call history is retained without the agent link.",
-      deletedAgent: {
-        id: existing.id,
-        name: existing.name,
-      },
+      deletedAgent: deletion.deletedAgent,
     });
   } catch (error) {
     console.error("[ADMIN_AI_AGENT_DELETE]", error);

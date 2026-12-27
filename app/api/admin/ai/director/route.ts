@@ -1,9 +1,9 @@
-import OpenAI from "openai";
 import { NextResponse } from "next/server";
 import type { Session } from "next-auth";
 
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
+import { runAiCore } from "@/shared/lib/ai/core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ type ChatMessage = {
 type DirectorSessionUser = Session["user"] & {
   role?: string;
   status?: string;
-  isInternalEmployee?: boolean;
+  accountType?: string;
 };
 
 function isSuperAdmin(session: Session | null): boolean {
@@ -31,7 +31,7 @@ function isSuperAdmin(session: Session | null): boolean {
   return (
     String(user.role ?? "").trim().toLowerCase() === "super_admin" &&
     String(user.status ?? "").trim().toLowerCase() === "active" &&
-    user.isInternalEmployee === true
+    String(user.accountType ?? "").trim().toLowerCase() === "internal"
   );
 }
 
@@ -265,6 +265,14 @@ export async function POST(request: Request) {
       );
     }
 
+    const contentLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > 64_000) {
+      return NextResponse.json(
+        { error: "The request is too large. Please shorten the conversation and try again." },
+        { status: 413 },
+      );
+    }
+
     let body: unknown;
 
     try {
@@ -328,26 +336,24 @@ export async function POST(request: Request) {
     // client-supplied business metrics or conversation instructions.
     const businessSnapshot = await getDirectorBusinessSnapshot();
 
-    const openai = new OpenAI({ apiKey });
+    const conversationPrompt = [
+      ...priorMessages.map((item) =>
+        `${item.role === "assistant" ? "AI Director" : "User"}: ${item.content}`,
+      ),
+      `User: ${message}`,
+    ].join("\\n\\n");
 
-    const completion = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL?.trim() || "gpt-4o",
-      temperature: 0.3,
-      max_tokens: 1600,
-      messages: [
-        { role: "system", content: DIRECTOR_INSTRUCTIONS },
-        {
-          role: "system",
-          content:
-            "LIVE KoniqTech DATABASE SNAPSHOT (JSON facts, aggregate only):\n" +
-            JSON.stringify(businessSnapshot),
-        },
-        ...priorMessages,
-        { role: "user", content: message },
-      ],
+    const runtimeResult = await runAiCore({
+      prompt: conversationPrompt,
+      model: process.env.OPENAI_MODEL?.trim() || "gpt-5.6-luna",
+      systemInstructions:
+        DIRECTOR_INSTRUCTIONS +
+        "\\n\\nLIVE KoniqTech DATABASE SNAPSHOT (JSON facts, aggregate only):\\n" +
+        JSON.stringify(businessSnapshot),
+      maxOutputTokens: 1600,
     });
 
-    const reply = completion.choices[0]?.message?.content?.trim();
+    const reply = runtimeResult.answer?.trim();
 
     if (!reply) {
       return NextResponse.json(
@@ -361,16 +367,15 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       reply,
-      model: completion.model,
+      model: runtimeResult.model,
       generatedAt: businessSnapshot.generatedAt,
       reportingPeriod: businessSnapshot.reportingPeriod,
-      usage: completion.usage
-        ? {
-            promptTokens: completion.usage.prompt_tokens,
-            completionTokens: completion.usage.completion_tokens,
-            totalTokens: completion.usage.total_tokens,
-          }
-        : null,
+      usage: {
+        promptTokens: runtimeResult.inputTokens,
+        completionTokens: runtimeResult.outputTokens,
+        totalTokens: runtimeResult.totalTokens,
+        estimatedCost: runtimeResult.estimatedCost,
+      },
       capabilities: {
         liveBusinessData: true,
         dataScope: "aggregate platform metrics",

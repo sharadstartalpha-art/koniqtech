@@ -13,6 +13,7 @@ type SessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 /**
@@ -22,21 +23,45 @@ type SessionUser = {
  * organization. This endpoint is read-only.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: RouteContext
 ) {
   try {
     const session = await auth();
     const user = session?.user as SessionUser | undefined;
 
-    if (!user?.id || !user.orgId) {
+    if (!user?.id) {
       return NextResponse.json(
         { success: false, error: "Unauthorized." },
         { status: 401 }
       );
     }
 
-    const role = String(user.role || "").toLowerCase();
+    const accountType = String(user.accountType ?? "").trim().toLowerCase();
+    const status = String(user.status ?? "").trim().toLowerCase();
+    const role = String(user.role ?? "").trim().toLowerCase();
+    const orgId = String(user.orgId ?? "").trim();
+
+    if (accountType !== "internal") {
+      return NextResponse.json(
+        { success: false, error: "Internal platform access is required." },
+        { status: 403 }
+      );
+    }
+
+    if (status !== "active") {
+      return NextResponse.json(
+        { success: false, error: "Your user account is not active." },
+        { status: 403 }
+      );
+    }
+
+    if (!orgId) {
+      return NextResponse.json(
+        { success: false, error: "An organization context is required." },
+        { status: 403 }
+      );
+    }
 
     if (role !== "super_admin" && role !== "owner") {
       return NextResponse.json(
@@ -48,18 +73,12 @@ export async function GET(
       );
     }
 
-    if (user.status && user.status.toLowerCase() !== "active") {
-      return NextResponse.json(
-        { success: false, error: "Your user account is not active." },
-        { status: 403 }
-      );
-    }
+    const params = await context.params;
+    const approvalId = String(params?.approvalId ?? "").trim();
 
-    const { approvalId } = await context.params;
-
-    if (!approvalId) {
+    if (!approvalId || approvalId.length > 191) {
       return NextResponse.json(
-        { success: false, error: "Approval ID is required." },
+        { success: false, error: "A valid approval ID is required." },
         { status: 400 }
       );
     }
@@ -69,7 +88,7 @@ export async function GET(
     const approval = await prisma.aiApproval.findFirst({
       where: {
         id: approvalId,
-        orgId: user.orgId,
+        orgId,
       },
       select: {
         id: true,
@@ -91,24 +110,27 @@ export async function GET(
       );
     }
 
-    const searchParams = _request.nextUrl.searchParams;
-    const rawLimit = Number(searchParams.get("limit") || "50");
+    const searchParams = request.nextUrl.searchParams;
+
+    const rawLimit = Number(searchParams.get("limit") ?? "50");
     const limit = Number.isFinite(rawLimit)
       ? Math.min(100, Math.max(1, Math.floor(rawLimit)))
       : 50;
 
-    const rawOffset = Number(searchParams.get("offset") || "0");
+    const rawOffset = Number(searchParams.get("offset") ?? "0");
     const offset = Number.isFinite(rawOffset)
-      ? Math.max(0, Math.floor(rawOffset))
+      ? Math.min(1_000_000, Math.max(0, Math.floor(rawOffset)))
       : 0;
+
+    const auditWhere = {
+      orgId,
+      entity: "AiApproval",
+      entityId: approval.id,
+    };
 
     const [audit, total] = await Promise.all([
       prisma.auditLog.findMany({
-        where: {
-          orgId: user.orgId,
-          entity: "AiApproval",
-          entityId: approval.id,
-        },
+        where: auditWhere,
         orderBy: {
           createdAt: "desc",
         },
@@ -125,11 +147,7 @@ export async function GET(
         },
       }),
       prisma.auditLog.count({
-        where: {
-          orgId: user.orgId,
-          entity: "AiApproval",
-          entityId: approval.id,
-        },
+        where: auditWhere,
       }),
     ]);
 

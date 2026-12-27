@@ -13,6 +13,12 @@ import {
 const DEFAULT_MODEL =
   process.env.OPENAI_MODEL?.trim() || "gpt-5.6-luna";
 
+const DEFAULT_MAX_OUTPUT_TOKENS = 2000;
+const MIN_MAX_OUTPUT_TOKENS = 1;
+const MAX_MAX_OUTPUT_TOKENS = 8000;
+const MIN_TEMPERATURE = 0;
+const MAX_TEMPERATURE = 1;
+
 /**
  * The workforce orchestrator permits up to 12,000 task characters and
  * 18,000 context characters. Allow room for its labels and instructions,
@@ -86,6 +92,16 @@ type RunAiCoreOptions = {
   orgId?: string;
   crmContext?: string;
   systemInstructions?: string;
+  /**
+   * Optional per-agent sampling temperature. The Agent Builder currently
+   * stores values from 0 through 1.
+   */
+  temperature?: number | null;
+  /**
+   * Optional per-agent output-token limit. The Agent Builder currently
+   * stores values from 1 through 8000.
+   */
+  maxOutputTokens?: number | null;
 };
 
 export type AiCoreResult = {
@@ -95,6 +111,7 @@ export type AiCoreResult = {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  cachedInputTokens: number | null;
   estimatedCost: number | null;
   requestId: string | null;
 };
@@ -134,6 +151,42 @@ function normalizeModel(model?: string | null): string {
   return model?.trim() || DEFAULT_MODEL;
 }
 
+function validateTemperature(value?: number | null): number | undefined {
+  if (value === undefined || value === null) return undefined;
+
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < MIN_TEMPERATURE ||
+    value > MAX_TEMPERATURE
+  ) {
+    throw new Error(
+      `AI temperature must be a number between ${MIN_TEMPERATURE} and ${MAX_TEMPERATURE}.`,
+    );
+  }
+
+  return value;
+}
+
+function validateMaxOutputTokens(value?: number | null): number {
+  if (value === undefined || value === null) {
+    return DEFAULT_MAX_OUTPUT_TOKENS;
+  }
+
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < MIN_MAX_OUTPUT_TOKENS ||
+    value > MAX_MAX_OUTPUT_TOKENS
+  ) {
+    throw new Error(
+      `AI maximum output tokens must be a whole number between ${MIN_MAX_OUTPUT_TOKENS} and ${MAX_MAX_OUTPUT_TOKENS}.`,
+    );
+  }
+
+  return value;
+}
+
 function validateCrmContext(context: string): string {
   const normalized = context.trim();
 
@@ -151,29 +204,25 @@ function extractUsage(response: {
     input_tokens?: number;
     output_tokens?: number;
     total_tokens?: number;
+    input_tokens_details?: {
+      cached_tokens?: number;
+    } | null;
   } | null;
 }) {
   return {
     inputTokens: response.usage?.input_tokens ?? null,
     outputTokens: response.usage?.output_tokens ?? null,
     totalTokens: response.usage?.total_tokens ?? null,
+    cachedInputTokens:
+      response.usage?.input_tokens_details?.cached_tokens ?? 0,
   };
 }
 
 /**
  * Run the KoniqTech AI assistant or a read-only AI workforce task.
  *
- * Server-side only.
- *
- * Responsibilities:
- * - validate OpenAI configuration and request size
- * - build organization-scoped CRM context when requested
- * - send protected instructions to OpenAI
- * - return normalized AI output
- * - calculate estimated AI cost
- * - return token usage for centralized accounting
- *
- * This function does not execute CRM tools or external actions.
+ * Server-side only. This function does not execute CRM tools or external
+ * actions.
  */
 export async function runAiCore({
   prompt,
@@ -181,9 +230,13 @@ export async function runAiCore({
   orgId,
   crmContext,
   systemInstructions,
+  temperature,
+  maxOutputTokens,
 }: RunAiCoreOptions): Promise<AiCoreResult> {
   const question = validatePrompt(prompt);
   const selectedModel = normalizeModel(model);
+  const selectedTemperature = validateTemperature(temperature);
+  const selectedMaxOutputTokens = validateMaxOutputTokens(maxOutputTokens);
 
   let contextText = crmContext?.trim() || "";
 
@@ -226,8 +279,6 @@ No CRM context was supplied for this request.
 Do not invent CRM information.
 `;
 
-  // Validate the final combined input as well. This catches CRM-context
-  // overhead and prevents an oversized request from reaching the provider.
   if (input.length > MAX_INPUT_LENGTH) {
     throw new Error(
       `Combined AI input cannot exceed ${MAX_INPUT_LENGTH} characters. ` +
@@ -242,7 +293,10 @@ Do not invent CRM information.
       model: selectedModel,
       instructions,
       input,
-      max_output_tokens: 2000,
+      max_output_tokens: selectedMaxOutputTokens,
+      ...(selectedTemperature !== undefined
+        ? { temperature: selectedTemperature }
+        : {}),
     });
 
     const answer =
@@ -255,11 +309,9 @@ Do not invent CRM information.
       model: selectedModel,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
-      cachedInputTokens: 0,
+      cachedInputTokens: usage.cachedInputTokens,
     });
 
-    // Unknown models must not be reported as free. The pricing module marks
-    // whether it has a verified rate; preserve null when it does not.
     const estimatedCost = cost.pricingKnown
       ? roundAiCost(cost.totalCost)
       : null;
@@ -271,6 +323,7 @@ Do not invent CRM information.
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       totalTokens: usage.totalTokens,
+      cachedInputTokens: usage.cachedInputTokens,
       estimatedCost,
       requestId: response.id || null,
     };
@@ -285,16 +338,10 @@ Do not invent CRM information.
   }
 }
 
-/**
- * Returns the default AI system instructions.
- */
 export function getDefaultAiSystemInstructions(): string {
   return DEFAULT_SYSTEM_INSTRUCTIONS;
 }
 
-/**
- * Returns the default AI model.
- */
 export function getDefaultAiModel(): string {
   return DEFAULT_MODEL;
 }

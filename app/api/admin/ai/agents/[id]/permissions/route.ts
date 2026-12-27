@@ -5,6 +5,8 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 8_192;
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
@@ -16,6 +18,16 @@ type SessionUser = {
   status?: string | null;
   accountType?: string | null;
 };
+
+const permissionSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  status: true,
+  canAct: true,
+  requiresApproval: true,
+  updatedAt: true,
+} as const;
 
 function jsonError(error: string, status: number, code?: string) {
   return NextResponse.json(
@@ -43,9 +55,9 @@ async function getAdminContext() {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: jsonError("Super Admin access is required.", 403),
+      response: jsonError("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -66,25 +78,15 @@ async function getAdminContext() {
 
 async function getAgentId(context: RouteContext) {
   const params = await context.params;
-  return typeof params?.id === "string" ? params.id.trim() : "";
+  const id = typeof params?.id === "string" ? params.id.trim() : "";
+  return id && id.length <= 191 ? id : "";
 }
-
-const permissionSelect = {
-  id: true,
-  name: true,
-  slug: true,
-  status: true,
-  canAct: true,
-  requiresApproval: true,
-  updatedAt: true,
-} as const;
 
 /**
  * GET /api/admin/ai/agents/[id]/permissions
  *
- * Returns the agent's action permission and its configured tool permissions.
- * This endpoint reports configuration; runtime enforcement must also happen
- * in every tool-execution API before a tool is called.
+ * Reports the configured and effective agent/tool permissions.
+ * Runtime enforcement must also happen in every tool-execution API.
  */
 export async function GET(_request: Request, context: RouteContext) {
   try {
@@ -92,7 +94,9 @@ export async function GET(_request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const id = await getAgentId(context);
-    if (!id) return jsonError("Agent ID is required.", 400);
+    if (!id) {
+      return jsonError("A valid agent ID is required.", 400, "MISSING_AGENT_ID");
+    }
 
     const agent = await prisma.aiAgent.findFirst({
       where: {
@@ -118,6 +122,8 @@ export async function GET(_request: Request, context: RouteContext) {
       return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
     }
 
+    const effectiveCanAct = agent.status === "active" && agent.canAct;
+
     return NextResponse.json({
       success: true,
       agent: {
@@ -132,9 +138,7 @@ export async function GET(_request: Request, context: RouteContext) {
         requiresApproval: true,
         tools: agent.tools.map((tool) => ({
           ...tool,
-          // Never report an executable tool permission if the agent itself
-          // is not allowed to act.
-          effectiveEnabled: agent.canAct && tool.enabled,
+          effectiveEnabled: effectiveCanAct && tool.enabled,
           effectiveRequiresApproval: true,
         })),
       },
@@ -158,8 +162,9 @@ export async function GET(_request: Request, context: RouteContext) {
  * or
  * { "canAct": false }
  *
- * Approval is permanently enforced by this endpoint. Enabling agent actions
- * requires an active agent and an explicit confirmation field.
+ * Approval is permanently enforced by this endpoint. Enabling actions
+ * requires an active agent and explicit confirmation by an internal
+ * Super Admin. Every change is written to the audit log transactionally.
  */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
@@ -167,11 +172,23 @@ export async function PATCH(request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const id = await getAgentId(context);
-    if (!id) return jsonError("Agent ID is required.", 400);
+    if (!id) {
+      return jsonError("A valid agent ID is required.", 400, "MISSING_AGENT_ID");
+    }
+
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return jsonError("Request body is too large.", 413, "BODY_TOO_LARGE");
+    }
+
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+      return jsonError("Request body is too large.", 413, "BODY_TOO_LARGE");
+    }
 
     let body: unknown;
     try {
-      body = await request.json();
+      body = rawBody.trim() ? JSON.parse(rawBody) : null;
     } catch {
       return jsonError("Request body must contain valid JSON.", 400);
     }
@@ -179,7 +196,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (
       typeof body !== "object" ||
       body === null ||
-      Array.isArray(body)
+      Array.isArray(body) ||
+      Object.getPrototypeOf(body) !== Object.prototype
     ) {
       return jsonError("Request body must be a JSON object.", 400);
     }
@@ -202,6 +220,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return jsonError("canAct must be a boolean.", 400);
     }
 
+    const canAct: boolean = input.canAct;
+
     if (
       "confirmEnableActions" in input &&
       typeof input.confirmEnableActions !== "boolean"
@@ -209,59 +229,133 @@ export async function PATCH(request: Request, context: RouteContext) {
       return jsonError("confirmEnableActions must be a boolean.", 400);
     }
 
-    const existing = await prisma.aiAgent.findFirst({
-      where: {
-        id,
-        orgId: admin.orgId,
-      },
-      select: {
-        id: true,
-        name: true,
-        status: true,
-        canAct: true,
-      },
+    if (
+      canAct === false &&
+      input.confirmEnableActions === true
+    ) {
+      return jsonError(
+        "Action confirmation is only valid when enabling actions.",
+        400,
+      );
+    }
+
+    if (canAct === true && input.confirmEnableActions !== true) {
+      return jsonError(
+        "Explicit confirmation is required to enable agent actions.",
+        400,
+        "ACTION_PERMISSION_CONFIRMATION_REQUIRED",
+      );
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.aiAgent.findFirst({
+        where: {
+          id,
+          orgId: admin.orgId,
+        },
+        select: {
+          ...permissionSelect,
+          name: true,
+        },
+      });
+
+      if (!existing) return { error: "not_found" as const };
+
+      if (canAct === true && existing.status !== "active") {
+        return { error: "not_active" as const };
+      }
+
+      // Avoid creating audit noise when the requested permission state is
+      // already in place and approval is already enforced.
+      if (existing.canAct === canAct && existing.requiresApproval === true) {
+        return { error: null, agent: existing, unchanged: true as const };
+      }
+
+      const updatedCount = await tx.aiAgent.updateMany({
+        where: {
+          id: existing.id,
+          orgId: admin.orgId,
+          status: existing.status,
+          canAct: existing.canAct,
+          requiresApproval: existing.requiresApproval,
+        },
+        data: {
+          canAct: canAct,
+          requiresApproval: true,
+        },
+      });
+
+      if (updatedCount.count !== 1) {
+        return { error: "conflict" as const };
+      }
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action: canAct
+            ? "ai_agent.actions_enabled"
+            : "ai_agent.actions_disabled",
+          entity: "AiAgent",
+          entityId: existing.id,
+          metadata: {
+            agentName: existing.name,
+            previousStatus: existing.status,
+            status: existing.status,
+            previousCanAct: existing.canAct,
+            canAct: canAct,
+            previousRequiresApproval: existing.requiresApproval,
+            requiresApproval: true,
+            explicitConfirmation: canAct === true,
+          },
+        },
+      });
+
+      const agent = await tx.aiAgent.findFirst({
+        where: {
+          id: existing.id,
+          orgId: admin.orgId,
+        },
+        select: permissionSelect,
+      });
+
+      if (!agent) return { error: "not_found_after_update" as const };
+
+      return { error: null, agent, unchanged: false as const };
     });
 
-    if (!existing) {
+    if (result.error === "not_found") {
       return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
     }
 
-    if (input.canAct === true) {
-      if (existing.status !== "active") {
-        return jsonError(
-          "Activate the agent before enabling its action capability.",
-          409,
-          "AGENT_NOT_ACTIVE",
-        );
-      }
-
-      if (input.confirmEnableActions !== true) {
-        return jsonError(
-          "Explicit confirmation is required to enable agent actions.",
-          400,
-          "ACTION_PERMISSION_CONFIRMATION_REQUIRED",
-        );
-      }
+    if (result.error === "not_active") {
+      return jsonError(
+        "Activate the agent before enabling its action capability.",
+        409,
+        "AGENT_NOT_ACTIVE",
+      );
     }
 
-    const updated = await prisma.aiAgent.update({
-      where: { id: existing.id },
-      data: {
-        canAct: input.canAct,
-        // This route intentionally never allows approval to be disabled.
-        requiresApproval: true,
-      },
-      select: permissionSelect,
-    });
+    if (result.error === "conflict") {
+      return jsonError(
+        "The AI agent permissions changed concurrently. Refresh and try again.",
+        409,
+        "AGENT_PERMISSION_CONFLICT",
+      );
+    }
+
+    if (result.error === "not_found_after_update") {
+      return jsonError("AI agent was not found after the permission update.", 404);
+    }
 
     return NextResponse.json({
       success: true,
-      message: input.canAct
+      message: canAct
         ? "Agent action capability enabled. Human approval remains mandatory."
         : "Agent action capability disabled.",
-      agent: updated,
+      agent: result.agent,
       permissions: {
-        canAct: updated.canAct,
+        canAct: result.agent.canAct,
         requiresApproval: true,
       },
       safety: {

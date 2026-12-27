@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -116,6 +116,19 @@ function formatDate(value: string | Date) {
   }).format(new Date(value));
 }
 
+function formatEstimatedCost(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return "Not available";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 8,
+  }).format(value);
+}
+
 function StatCard({
   label,
   value,
@@ -155,6 +168,8 @@ export default function AIWorkforcePage() {
   const [execution, setExecution] = useState<ExecutionResult | null>(null);
   const [executionError, setExecutionError] = useState("");
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const submissionLock = useRef(false);
 
   const selectedTaskType = useMemo(
     () => TASK_TYPES.find((item) => item.value === taskType),
@@ -198,12 +213,18 @@ export default function AIWorkforcePage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (submissionLock.current) return;
+    submissionLock.current = true;
+
     setExecutionError("");
+    setCopyStatus("");
     setExecution(null);
 
     const trimmedTask = task.trim();
     if (!trimmedTask) {
       setExecutionError("Enter a task before starting the workforce run.");
+      submissionLock.current = false;
       return;
     }
 
@@ -225,6 +246,7 @@ export default function AIWorkforcePage() {
             ? error.message
             : "Context must contain valid JSON.",
         );
+        submissionLock.current = false;
         return;
       }
     }
@@ -260,6 +282,21 @@ export default function AIWorkforcePage() {
       );
     } finally {
       setSubmitting(false);
+      submissionLock.current = false;
+    }
+  }
+
+  async function copyExecutionAnswer() {
+    if (!execution?.answer) return;
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is not available in this browser.");
+      }
+      await navigator.clipboard.writeText(execution.answer);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Could not copy. Select the response text to copy it manually.");
     }
   }
 
@@ -585,7 +622,7 @@ export default function AIWorkforcePage() {
                 <div className="rounded-xl bg-slate-50 p-3">
                   <p className="text-[11px] text-slate-500">Estimated cost</p>
                   <p className="mt-1 text-xs font-semibold text-slate-800">
-                    {execution.usage.estimatedCost ?? "Not available"}
+                    {formatEstimatedCost(execution.usage.estimatedCost)}
                   </p>
                 </div>
               </div>
@@ -595,15 +632,20 @@ export default function AIWorkforcePage() {
                   <h3 className="text-sm font-semibold text-slate-900">
                     Specialist response
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(execution.answer);
-                    }}
-                    className="text-xs font-medium text-blue-700 hover:text-blue-800"
-                  >
-                    Copy response
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void copyExecutionAnswer()}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-800"
+                    >
+                      {copyStatus === "Copied" ? "Copied" : "Copy response"}
+                    </button>
+                    {copyStatus && copyStatus !== "Copied" ? (
+                      <span role="status" className="max-w-[220px] text-right text-[11px] text-rose-600">
+                        {copyStatus}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="max-h-[470px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-700">

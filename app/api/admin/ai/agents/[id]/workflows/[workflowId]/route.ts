@@ -6,6 +6,8 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 16_000;
+
 type RouteContext = {
   params: Promise<{
     id: string;
@@ -65,9 +67,9 @@ async function getAdminContext() {
     return { response: errorResponse("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: errorResponse("Super Admin access is required.", 403),
+      response: errorResponse("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -88,22 +90,24 @@ async function getAdminContext() {
 
 async function getRouteIds(context: RouteContext) {
   const params = await context.params;
+  const agentId = typeof params?.id === "string" ? params.id.trim() : "";
+  const workflowId =
+    typeof params?.workflowId === "string" ? params.workflowId.trim() : "";
 
   return {
-    agentId: typeof params?.id === "string" ? params.id.trim() : "",
+    agentId: agentId && agentId.length <= 191 ? agentId : "",
     workflowId:
-      typeof params?.workflowId === "string"
-        ? params.workflowId.trim()
-        : "",
+      workflowId && workflowId.length <= 191 ? workflowId : "",
   };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function normalizeText(
@@ -111,10 +115,8 @@ function normalizeText(
   maxLength: number,
 ): string | undefined {
   if (typeof value !== "string") return undefined;
-
   const normalized = value.trim();
   if (!normalized) return undefined;
-
   return normalized.slice(0, maxLength);
 }
 
@@ -132,12 +134,59 @@ function normalizeConfig(
 
   try {
     const serialized = JSON.stringify(value);
-    if (!serialized || serialized.length > 12_000) return undefined;
-
+    if (
+      !serialized ||
+      new TextEncoder().encode(serialized).byteLength > 12_000
+    ) {
+      return undefined;
+    }
     return JSON.parse(serialized) as Prisma.InputJsonObject;
   } catch {
     return undefined;
   }
+}
+
+async function readJsonBody(
+  request: Request,
+): Promise<
+  | { success: true; body: Record<string, unknown> }
+  | { success: false; response: NextResponse }
+> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    return {
+      success: false,
+      response: errorResponse("Request body is too large.", 413, "BODY_TOO_LARGE"),
+    };
+  }
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    return {
+      success: false,
+      response: errorResponse("Request body is too large.", 413, "BODY_TOO_LARGE"),
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) : null;
+  } catch {
+    return {
+      success: false,
+      response: errorResponse("Invalid JSON request body.", 400),
+    };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return {
+      success: false,
+      response: errorResponse("Request body must be a JSON object.", 400),
+    };
+  }
+
+  return { success: true, body: parsed };
 }
 
 async function findOwnedWorkflow(
@@ -157,20 +206,20 @@ async function findOwnedWorkflow(
 
 /**
  * GET /api/admin/ai/agents/[id]/workflows/[workflowId]
- * Retrieve one workflow scoped to the selected agent and organization.
+ * Retrieves one workflow scoped to the selected agent and organization.
  */
-export async function GET(
-  _request: Request,
-  context: RouteContext,
-) {
+export async function GET(_request: Request, context: RouteContext) {
   try {
     const admin = await getAdminContext();
     if ("response" in admin) return admin.response;
 
     const { agentId, workflowId } = await getRouteIds(context);
-
     if (!agentId || !workflowId) {
-      return errorResponse("Agent ID and workflow ID are required.", 400);
+      return errorResponse(
+        "Valid agent ID and workflow ID are required.",
+        400,
+        "INVALID_ROUTE_ID",
+      );
     }
 
     const workflow = await findOwnedWorkflow(
@@ -180,7 +229,7 @@ export async function GET(
     );
 
     if (!workflow) {
-      return errorResponse("AI workflow not found.", 404);
+      return errorResponse("AI workflow not found.", 404, "WORKFLOW_NOT_FOUND");
     }
 
     return NextResponse.json({
@@ -199,32 +248,49 @@ export async function GET(
 /**
  * PATCH /api/admin/ai/agents/[id]/workflows/[workflowId]
  *
- * Editable fields:
- *   name, description, triggerEvent, config
+ * Editable fields: name, description, triggerEvent, config.
+ * Status changes are administrative definition-state changes only.
  *
- * Status:
- *   draft -> inactive: allowed
- *   inactive -> draft: allowed
- *   draft/inactive -> active: requires { status: "active", approved: true }
- *   active -> inactive: allowed
- *   active -> draft: blocked; deactivate it first
- *
- * Activation is an administrative workflow-definition state only.
- * Runtime execution remains disabled until a separate trusted runtime exists.
- * requiresApproval is permanently enforced as true by this endpoint.
+ * Activation requires an explicit { status: "active", approved: true }.
+ * This does not enable runtime execution. requiresApproval is always true.
  */
-export async function PATCH(
-  request: Request,
-  context: RouteContext,
-) {
+export async function PATCH(request: Request, context: RouteContext) {
   try {
     const admin = await getAdminContext();
     if ("response" in admin) return admin.response;
 
     const { agentId, workflowId } = await getRouteIds(context);
-
     if (!agentId || !workflowId) {
-      return errorResponse("Agent ID and workflow ID are required.", 400);
+      return errorResponse(
+        "Valid agent ID and workflow ID are required.",
+        400,
+        "INVALID_ROUTE_ID",
+      );
+    }
+
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+
+    const body = parsedBody.body;
+    const allowedKeys = new Set([
+      "name",
+      "description",
+      "triggerEvent",
+      "config",
+      "status",
+      "requiresApproval",
+      "approved",
+    ]);
+    const unsupportedKeys = Object.keys(body).filter(
+      (key) => !allowedKeys.has(key),
+    );
+
+    if (unsupportedKeys.length > 0) {
+      return errorResponse(
+        `Unsupported fields: ${unsupportedKeys.join(", ")}`,
+        400,
+        "UNSUPPORTED_FIELDS",
+      );
     }
 
     const existing = await findOwnedWorkflow(
@@ -234,34 +300,16 @@ export async function PATCH(
     );
 
     if (!existing) {
-      return errorResponse("AI workflow not found.", 404);
+      return errorResponse("AI workflow not found.", 404, "WORKFLOW_NOT_FOUND");
     }
 
-    let body: Record<string, unknown>;
-
-    try {
-      const parsed: unknown = await request.json();
-
-      if (!isPlainObject(parsed)) {
-        return errorResponse("Request body must be a JSON object.", 400);
-      }
-
-      body = parsed;
-    } catch {
-      return errorResponse("Invalid JSON request body.", 400);
-    }
-
-    const data: Prisma.AiWorkflowUpdateInput = {};
+    const data: Prisma.AiWorkflowUpdateManyMutationInput = {};
     const errors: string[] = [];
 
     if (Object.prototype.hasOwnProperty.call(body, "name")) {
       const name = normalizeText(body.name, 120);
-
-      if (!name) {
-        errors.push("name must be a non-empty string.");
-      } else {
-        data.name = name;
-      }
+      if (!name) errors.push("name must be a non-empty string.");
+      else data.name = name;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "description")) {
@@ -269,11 +317,8 @@ export async function PATCH(
         data.description = null;
       } else {
         const description = normalizeText(body.description, 1_000);
-
         if (!description) {
-          errors.push(
-            "description must be a non-empty string or null.",
-          );
+          errors.push("description must be a non-empty string or null.");
         } else {
           data.description = description;
         }
@@ -282,9 +327,10 @@ export async function PATCH(
 
     if (Object.prototype.hasOwnProperty.call(body, "triggerEvent")) {
       const triggerEvent = normalizeText(body.triggerEvent, 160);
-
       if (!triggerEvent) {
         errors.push("triggerEvent must be a non-empty string.");
+      } else if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(triggerEvent)) {
+        errors.push("triggerEvent contains unsupported characters.");
       } else {
         data.triggerEvent = triggerEvent;
       }
@@ -295,10 +341,9 @@ export async function PATCH(
         data.config = Prisma.DbNull;
       } else {
         const config = normalizeConfig(body.config);
-
         if (!config) {
           errors.push(
-            "config must be a JSON object no larger than 12 KB, or null.",
+            "config must be a plain JSON object no larger than 12 KB, or null.",
           );
         } else {
           data.config = config;
@@ -308,56 +353,50 @@ export async function PATCH(
 
     if (Object.prototype.hasOwnProperty.call(body, "requiresApproval")) {
       if (body.requiresApproval !== true) {
-        errors.push(
-          "requiresApproval must remain true for every AI workflow.",
-        );
+        errors.push("requiresApproval must remain true for every AI workflow.");
       } else {
         data.requiresApproval = true;
       }
     }
 
+    let requestedStatus: WorkflowStatus | undefined;
     if (Object.prototype.hasOwnProperty.call(body, "status")) {
       if (!isWorkflowStatus(body.status)) {
         errors.push("status must be draft, active, or inactive.");
       } else {
-        const requestedStatus = body.status;
-
-        if (requestedStatus === "active") {
-          if (body.approved !== true) {
-            errors.push(
-              'Activating a workflow requires explicit approval: include "approved": true.',
-            );
-          } else if (
-            existing.status !== "draft" &&
-            existing.status !== "inactive" &&
-            existing.status !== "active"
-          ) {
-            errors.push("This workflow cannot be activated from its current state.");
-          } else {
-            data.status = "active";
-            data.requiresApproval = true;
-          }
-        } else if (requestedStatus === "inactive") {
-          data.status = "inactive";
-          data.requiresApproval = true;
-        } else if (requestedStatus === "draft") {
-          if (existing.status === "active") {
-            errors.push(
-              "Deactivate an active workflow before returning it to draft.",
-            );
-          } else {
-            data.status = "draft";
-            data.requiresApproval = true;
-          }
-        }
+        requestedStatus = body.status;
       }
     }
 
-    // Do not allow client-supplied execution flags or approval bypasses.
-    if (body.executionEnabled === true || body.canAct === true) {
-      errors.push(
-        "Workflow runtime execution cannot be enabled through this endpoint.",
-      );
+    if (Object.prototype.hasOwnProperty.call(body, "approved")) {
+      if (body.approved !== true) {
+        errors.push("approved may only be true when explicitly confirming activation.");
+      } else if (requestedStatus !== "active") {
+        errors.push('approved: true is only valid with status: "active".');
+      }
+    }
+
+    if (requestedStatus === "active") {
+      if (body.approved !== true) {
+        errors.push(
+          'Activating a workflow requires explicit confirmation: include "approved": true.',
+        );
+      } else {
+        data.status = "active";
+        data.requiresApproval = true;
+      }
+    } else if (requestedStatus === "inactive") {
+      data.status = "inactive";
+      data.requiresApproval = true;
+    } else if (requestedStatus === "draft") {
+      if (existing.status === "active") {
+        errors.push(
+          "Deactivate an active workflow before returning it to draft.",
+        );
+      } else {
+        data.status = "draft";
+        data.requiresApproval = true;
+      }
     }
 
     if (errors.length > 0) {
@@ -375,42 +414,112 @@ export async function PATCH(
       return errorResponse("No supported fields were provided.", 400);
     }
 
-    // Keep the record scoped during the write as well as during the read.
-    const updated = await prisma.aiWorkflow.updateMany({
-      where: {
-        id: workflowId,
-        orgId: admin.orgId,
-        agentId,
-      },
-      data,
+    const result = await prisma.$transaction(async (tx) => {
+      // A workflow definition may only be marked active while its parent
+      // agent is active in the same organization. This is a configuration
+      // safeguard; runtime execution remains disabled.
+      if (requestedStatus === "active") {
+        const parentAgent = await tx.aiAgent.findFirst({
+          where: {
+            id: agentId,
+            orgId: admin.orgId,
+          },
+          select: {
+            id: true,
+            status: true,
+          },
+        });
+
+        if (!parentAgent || parentAgent.status !== "active") {
+          return { error: "agent_not_active" as const };
+        }
+      }
+
+      const updated = await tx.aiWorkflow.updateMany({
+        where: {
+          id: workflowId,
+          orgId: admin.orgId,
+          agentId,
+          status: existing.status,
+          updatedAt: existing.updatedAt,
+        },
+        data,
+      });
+
+      if (updated.count !== 1) {
+        return { error: "conflict" as const };
+      }
+
+      const workflow = await tx.aiWorkflow.findFirst({
+        where: {
+          id: workflowId,
+          orgId: admin.orgId,
+          agentId,
+        },
+        select: workflowSelect,
+      });
+
+      if (!workflow) return { error: "not_found" as const };
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action:
+            requestedStatus === "active"
+              ? "ai_agent.workflow_activated"
+              : requestedStatus === "inactive"
+                ? "ai_agent.workflow_deactivated"
+                : "ai_agent.workflow_updated",
+          entity: "AiWorkflow",
+          entityId: workflow.id,
+          metadata: {
+            agentId,
+            workflowName: workflow.name,
+            previousStatus: existing.status,
+            status: workflow.status,
+            previousRequiresApproval: existing.requiresApproval,
+            requiresApproval: true,
+            runtimeExecutionEnabled: false,
+            activationConfirmed: requestedStatus === "active",
+            changedFields: Object.keys(data),
+          },
+        },
+      });
+
+      return { error: null, workflow };
     });
 
-    if (updated.count !== 1) {
+    if (result.error === "agent_not_active") {
       return errorResponse(
-        "Workflow was not found or could not be updated.",
-        404,
+        "Activate the parent AI agent before activating this workflow.",
+        409,
+        "AI_AGENT_NOT_ACTIVE",
       );
     }
 
-    const workflow = await prisma.aiWorkflow.findFirst({
-      where: {
-        id: workflowId,
-        orgId: admin.orgId,
-        agentId,
-      },
-      select: workflowSelect,
-    });
+    if (result.error === "conflict") {
+      return errorResponse(
+        "The workflow changed while you were updating it. Refresh and try again.",
+        409,
+        "WORKFLOW_UPDATE_CONFLICT",
+      );
+    }
 
-    if (!workflow) {
-      return errorResponse("Workflow not found after update.", 404);
+    if (result.error === "not_found") {
+      return errorResponse(
+        "Workflow was not found after update.",
+        404,
+        "WORKFLOW_NOT_FOUND",
+      );
     }
 
     return NextResponse.json({
       success: true,
-      workflow,
+      workflow: result.workflow,
       runtimeExecutionEnabled: false,
       note:
-        workflow.status === "active"
+        result.workflow.status === "active"
           ? "Workflow definition is active, but runtime execution remains disabled. Approval is still required for actions."
           : "Workflow updated. Runtime execution remains disabled.",
     });

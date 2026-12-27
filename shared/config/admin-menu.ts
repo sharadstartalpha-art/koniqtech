@@ -266,7 +266,7 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
       },
       {
         label: "AI Director Chat",
-        href: "/admin/ai/director",
+        href: "/admin/ai-sales/director",
         icon: MessageSquare,
         badge: "NEW",
       },
@@ -339,11 +339,6 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         label: "AI Automations",
         href: "/admin/ai/automations",
         icon: Workflow,
-      },
-      {
-        label: "Existing AI Agents",
-        href: "/admin/ai/agents",
-        icon: Bot,
       },
     ],
   },

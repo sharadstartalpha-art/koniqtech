@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { requirePlatformSuperAdmin } from "@/shared/lib/require-platform-super-admin";
 import { prisma } from "@/shared/lib/prisma";
@@ -7,10 +6,28 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_SELECTION_COUNT = 100;
+const MAX_BODY_BYTES = 16_000;
 
 type RequestBody = {
   candidateIds?: unknown;
 };
+
+function jsonError(message: string, status: number) {
+  return NextResponse.json(
+    { error: message },
+    {
+      status,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}
+
+function jsonNoStore(data: unknown, status = 200) {
+  return NextResponse.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 
 export async function POST(request: NextRequest) {
   // Authorize every request before accessing prospect records.
@@ -20,18 +37,35 @@ export async function POST(request: NextRequest) {
     return access.response;
   }
 
-  const { orgId } = access.user;
+  const orgId = access.user.orgId;
+
+  if (typeof orgId !== "string" || !orgId.trim()) {
+    return jsonError(
+      "Your account is missing the organization information required for Lead Finder.",
+      403,
+    );
+  }
 
   try {
+    const contentLength = Number(request.headers.get("content-length") ?? 0);
+
+    if (
+      Number.isFinite(contentLength) &&
+      contentLength > MAX_BODY_BYTES
+    ) {
+      return jsonError("The selection request is too large.", 413);
+    }
+
     let body: RequestBody;
 
     try {
       body = (await request.json()) as RequestBody;
     } catch {
-      return NextResponse.json(
-        { error: "Invalid JSON request body." },
-        { status: 400 },
-      );
+      return jsonError("Invalid JSON request body.", 400);
+    }
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return jsonError("Invalid request body.", 400);
     }
 
     const candidateIds = Array.isArray(body.candidateIds)
@@ -48,18 +82,13 @@ export async function POST(request: NextRequest) {
       : [];
 
     if (candidateIds.length === 0) {
-      return NextResponse.json(
-        { error: "Select at least one prospect." },
-        { status: 400 },
-      );
+      return jsonError("Select at least one prospect.", 400);
     }
 
     if (candidateIds.length > MAX_SELECTION_COUNT) {
-      return NextResponse.json(
-        {
-          error: `You can select up to ${MAX_SELECTION_COUNT} prospects at a time.`,
-        },
-        { status: 400 },
+      return jsonError(
+        `You can select up to ${MAX_SELECTION_COUNT} prospects at a time.`,
+        400,
       );
     }
 
@@ -76,12 +105,9 @@ export async function POST(request: NextRequest) {
     });
 
     if (candidates.length !== candidateIds.length) {
-      return NextResponse.json(
-        {
-          error:
-            "One or more prospects were not found in the platform database.",
-        },
-        { status: 404 },
+      return jsonError(
+        "One or more prospects were not found in the platform database.",
+        404,
       );
     }
 
@@ -100,17 +126,16 @@ export async function POST(request: NextRequest) {
     );
 
     if (unsupported.length > 0) {
-      return NextResponse.json(
-        {
-          error:
-            "Some selected prospects have been dismissed, disqualified, or processed already. Refresh the results and select eligible prospects.",
-        },
-        { status: 409 },
+      return jsonError(
+        "Some selected prospects have been dismissed, disqualified, or processed already. Refresh the results and select eligible prospects.",
+        409,
       );
     }
 
+    let updatedCount = 0;
+
     if (toQualify.length > 0) {
-      await prisma.aiLeadCandidate.updateMany({
+      const updateResult = await prisma.aiLeadCandidate.updateMany({
         where: {
           id: { in: toQualify.map((candidate) => candidate.id) },
           orgId,
@@ -120,24 +145,92 @@ export async function POST(request: NextRequest) {
           status: "qualified",
         },
       });
+
+      updatedCount = updateResult.count;
+
+      // Another request may have changed a candidate after the initial read.
+      // Do not report an inaccurate success count or silently omit a conflict.
+      if (updatedCount !== toQualify.length) {
+        const latestCandidates = await prisma.aiLeadCandidate.findMany({
+          where: {
+            id: { in: candidateIds },
+            orgId,
+          },
+          select: {
+            id: true,
+            businessName: true,
+            status: true,
+          },
+        });
+
+        const latestById = new Map(
+          latestCandidates.map((candidate) => [candidate.id, candidate]),
+        );
+
+        const allNowQualified = candidateIds.every(
+          (id) => latestById.get(id)?.status === "qualified",
+        );
+
+        if (!allNowQualified) {
+          return jsonNoStore(
+            {
+              error:
+                "Some prospects changed while you were saving. Refresh the results and review their current status.",
+              conflict: true,
+              savedCount: updatedCount,
+            },
+            409,
+          );
+        }
+      }
     }
 
-    return NextResponse.json({
+    const saved = await prisma.aiLeadCandidate.findMany({
+      where: {
+        id: { in: candidateIds },
+        orgId,
+        status: "qualified",
+      },
+      select: {
+        id: true,
+        businessName: true,
+      },
+    });
+
+    const savedIds = new Set(saved.map((candidate) => candidate.id));
+    const notSaved = candidateIds.filter((id) => !savedIds.has(id));
+
+    if (notSaved.length > 0) {
+      return jsonNoStore(
+        {
+          error:
+            "Some prospects could not be qualified. Refresh the results and try again.",
+          conflict: true,
+          savedCount: saved.length,
+        },
+        409,
+      );
+    }
+
+    const alreadySavedCount = alreadyQualified.length;
+    const savedCount = saved.length - alreadySavedCount;
+
+    return jsonNoStore({
       success: true,
-      savedCount: toQualify.length,
-      alreadySavedCount: alreadyQualified.length,
-      saved: [...toQualify, ...alreadyQualified].map((candidate) => ({
+      savedCount,
+      alreadySavedCount,
+      saved: saved.map((candidate) => ({
         candidateId: candidate.id,
         businessName: candidate.businessName,
       })),
-      message: `${toQualify.length} prospect(s) qualified; ${alreadyQualified.length} were already qualified. No customer CRM leads were created.`,
+      message: `${savedCount} prospect(s) qualified; ${alreadySavedCount} were already qualified. No customer CRM leads were created.`,
     });
   } catch (error) {
     console.error("Platform Lead Finder prospect update failed:", error);
 
-    return NextResponse.json(
-      { error: "Could not update the selected prospects. Please try again." },
-      { status: 500 },
+    return jsonError(
+      "Could not update the selected prospects. Please try again.",
+      500,
     );
   }
 }

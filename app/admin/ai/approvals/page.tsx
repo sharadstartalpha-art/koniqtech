@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -285,6 +284,7 @@ export default function AIApprovalsPage() {
     if (
       !selectedApproval ||
       selectedApproval.status !== "approved" ||
+      selected?.availableActions?.canExecute !== true ||
       actionLoading ||
       (selectedApproval.executionStatus &&
         selectedApproval.executionStatus !== "not_started")
@@ -722,8 +722,9 @@ export default function AIApprovalsPage() {
                         Status: <strong className="capitalize">{selectedApproval.executionStatus || "not_started"}</strong>
                       </p>
                     </div>
-                    {(!selectedApproval.executionStatus ||
-                      selectedApproval.executionStatus === "not_started") && (
+                    {selected.availableActions?.canExecute === true &&
+                      (!selectedApproval.executionStatus ||
+                        selectedApproval.executionStatus === "not_started") && (
                       <button
                         type="button"
                         onClick={() => void executeSelectedApproval()}
@@ -739,6 +740,17 @@ export default function AIApprovalsPage() {
                       </button>
                     )}
                   </div>
+
+                  {!selected.availableActions?.canExecute &&
+                    (!selectedApproval.executionStatus ||
+                      selectedApproval.executionStatus === "not_started") && (
+                      <p className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600">
+                        Execution is currently unavailable. The server has not
+                        authorized this request for execution. Check the agent
+                        status, permissions, approval requirements and organization
+                        AI settings.
+                      </p>
+                    )}
 
                   {selectedApproval.executionStatus === "running" && (
                     <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">

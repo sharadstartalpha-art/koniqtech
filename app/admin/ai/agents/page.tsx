@@ -25,6 +25,7 @@ type DirectorSessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 function formatDate(date: Date) {
@@ -84,8 +85,13 @@ export default async function AIAgentsPage() {
   const sessionUser = session.user as typeof session.user & DirectorSessionUser;
   const role = String(sessionUser.role ?? "").trim().toLowerCase();
   const accountStatus = String(sessionUser.status ?? "").trim().toLowerCase();
+  const accountType = String(sessionUser.accountType ?? "").trim().toLowerCase();
 
-  if (role !== "super_admin" || accountStatus !== "active") {
+  if (
+    role !== "super_admin" ||
+    accountStatus !== "active" ||
+    accountType !== "internal"
+  ) {
     redirect("/unauthorized");
   }
 

@@ -6,6 +6,8 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 12_000;
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
@@ -58,7 +60,8 @@ async function getAdminContext() {
 
   const userId = typeof user?.id === "string" ? user.id.trim() : "";
   const orgId = typeof user?.orgId === "string" ? user.orgId.trim() : "";
-  const role = typeof user?.role === "string" ? user.role.trim().toLowerCase() : "";
+  const role =
+    typeof user?.role === "string" ? user.role.trim().toLowerCase() : "";
   const status =
     typeof user?.status === "string" ? user.status.trim().toLowerCase() : "";
   const accountType =
@@ -70,9 +73,9 @@ async function getAdminContext() {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: jsonError("Super Admin access is required.", 403),
+      response: jsonError("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -93,7 +96,8 @@ async function getAdminContext() {
 
 async function getAgentId(context: RouteContext) {
   const params = await context.params;
-  return typeof params?.id === "string" ? params.id.trim() : "";
+  const id = typeof params?.id === "string" ? params.id.trim() : "";
+  return id && id.length <= 191 ? id : "";
 }
 
 function normalizeText(value: unknown, maxLength: number): string | null {
@@ -111,33 +115,77 @@ function isToolType(value: unknown): value is AiToolType {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function normalizeConfig(value: unknown): Prisma.InputJsonValue | undefined {
   if (value === undefined || value === null) return undefined;
   if (!isPlainObject(value)) return undefined;
 
-  // Tool configuration is metadata only. Executable handlers must be
-  // registered server-side; clients cannot submit code or handler functions.
+  // Configuration is stored as metadata only. Executable handlers must be
+  // registered in trusted server-side code, never supplied by a client.
   try {
     const serialized = JSON.stringify(value);
-    if (!serialized || serialized.length > 8_000) return undefined;
+    if (!serialized || new TextEncoder().encode(serialized).byteLength > 8_000) {
+      return undefined;
+    }
     return JSON.parse(serialized) as Prisma.InputJsonObject;
   } catch {
     return undefined;
   }
 }
 
+async function readJsonBody(request: Request): Promise<
+  | { success: true; body: Record<string, unknown> }
+  | { success: false; response: NextResponse }
+> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    return {
+      success: false,
+      response: jsonError("Request body is too large.", 413, "BODY_TOO_LARGE"),
+    };
+  }
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    return {
+      success: false,
+      response: jsonError("Request body is too large.", 413, "BODY_TOO_LARGE"),
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) : null;
+  } catch {
+    return {
+      success: false,
+      response: jsonError("Invalid JSON request body.", 400),
+    };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return {
+      success: false,
+      response: jsonError("Request body must be a JSON object.", 400),
+    };
+  }
+
+  return { success: true, body: parsed };
+}
+
 /**
  * GET /api/admin/ai/agents/[id]/tools
- * Lists the tool definitions belonging to an agent in the Super Admin's org.
  *
- * Optional query string: ?enabled=true or ?enabled=false
+ * Lists tool definitions for an agent in the authenticated organization's
+ * scope. Tool definitions are configuration only, not executable permissions.
  */
 export async function GET(request: Request, context: RouteContext) {
   try {
@@ -145,7 +193,9 @@ export async function GET(request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const agentId = await getAgentId(context);
-    if (!agentId) return jsonError("Agent ID is required.", 400);
+    if (!agentId) {
+      return jsonError("A valid agent ID is required.", 400, "INVALID_AGENT_ID");
+    }
 
     const agent = await prisma.aiAgent.findFirst({
       where: { id: agentId, orgId: admin.orgId },
@@ -158,31 +208,43 @@ export async function GET(request: Request, context: RouteContext) {
       },
     });
 
-    if (!agent) return jsonError("AI agent not found.", 404);
+    if (!agent) {
+      return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
+    }
 
     const { searchParams } = new URL(request.url);
     const enabledParam = searchParams.get("enabled");
     let enabled: boolean | undefined;
 
     if (enabledParam === "true") enabled = true;
-    if (enabledParam === "false") enabled = false;
+    else if (enabledParam === "false") enabled = false;
+    else if (enabledParam !== null) {
+      return jsonError("enabled must be either true or false.", 400);
+    }
 
     const tools = await prisma.aiAgentTool.findMany({
       where: {
-        agentId,
+        agentId: agent.id,
         ...(enabled !== undefined ? { enabled } : {}),
       },
       orderBy: [{ createdAt: "asc" }, { name: "asc" }],
       select: toolSelect,
     });
 
+    const effectiveCanAct = agent.status === "active" && agent.canAct;
+
     return NextResponse.json({
       success: true,
       agent,
-      tools,
+      tools: tools.map((tool) => ({
+        ...tool,
+        effectiveEnabled: effectiveCanAct && tool.enabled,
+        effectiveRequiresApproval: true,
+      })),
       count: tools.length,
       executionEnabled: false,
-      note: "Tool definitions are not executable until a trusted server-side handler is registered.",
+      note:
+        "Tool definitions are not executable until a trusted server-side handler is registered and the execution endpoint independently authorizes the action.",
     });
   } catch (error) {
     console.error("[ADMIN_AI_AGENT_TOOLS_GET]", error);
@@ -192,9 +254,8 @@ export async function GET(request: Request, context: RouteContext) {
 
 /**
  * POST /api/admin/ai/agents/[id]/tools
- * Creates a disabled tool definition. Enabling execution is intentionally
- * blocked until a trusted server-side handler and approval flow exist.
  *
+ * Creates a disabled tool definition. This endpoint cannot enable execution.
  * Body: { name, description, type, config? }
  */
 export async function POST(request: Request, context: RouteContext) {
@@ -203,39 +264,41 @@ export async function POST(request: Request, context: RouteContext) {
     if ("response" in admin) return admin.response;
 
     const agentId = await getAgentId(context);
-    if (!agentId) return jsonError("Agent ID is required.", 400);
-
-    const agent = await prisma.aiAgent.findFirst({
-      where: { id: agentId, orgId: admin.orgId },
-      select: { id: true, status: true },
-    });
-
-    if (!agent) return jsonError("AI agent not found.", 404);
-
-    if (agent.status === "inactive") {
-      return jsonError(
-        "Tools cannot be assigned to an inactive agent.",
-        409,
-        "AI_AGENT_INACTIVE",
-      );
+    if (!agentId) {
+      return jsonError("A valid agent ID is required.", 400, "INVALID_AGENT_ID");
     }
 
-    let body: Record<string, unknown>;
-    try {
-      const parsed: unknown = await request.json();
-      if (!isPlainObject(parsed)) {
-        return jsonError("Request body must be a JSON object.", 400);
-      }
-      body = parsed;
-    } catch {
-      return jsonError("Invalid JSON request body.", 400);
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+
+    const body = parsedBody.body;
+    const allowedKeys = new Set([
+      "name",
+      "description",
+      "type",
+      "config",
+      "enabled",
+      "requiresApproval",
+    ]);
+    const unsupportedKeys = Object.keys(body).filter(
+      (key) => !allowedKeys.has(key),
+    );
+
+    if (unsupportedKeys.length > 0) {
+      return jsonError(
+        `Unsupported fields: ${unsupportedKeys.join(", ")}`,
+        400,
+        "UNSUPPORTED_FIELDS",
+      );
     }
 
     const name = normalizeText(body.name, 120);
     if (!name) return jsonError("name is required.", 400);
 
     const description = normalizeText(body.description, 1_000);
-    if (!description) return jsonError("description is required.", 400);
+    if (!description) {
+      return jsonError("description is required.", 400);
+    }
 
     if (!isToolType(body.type)) {
       return jsonError(
@@ -243,8 +306,12 @@ export async function POST(request: Request, context: RouteContext) {
         400,
       );
     }
+    const toolType: AiToolType = body.type;
 
-    // Never allow a client request to activate a tool through this endpoint.
+    if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
+      return jsonError("enabled must be a boolean.", 400);
+    }
+
     if (body.enabled === true) {
       return jsonError(
         "New tools must remain disabled until a trusted handler is configured.",
@@ -260,52 +327,119 @@ export async function POST(request: Request, context: RouteContext) {
       return jsonError("requiresApproval must be a boolean.", 400);
     }
 
-    const config = normalizeConfig(body.config);
-    if (body.config !== undefined && config === undefined) {
+    if (body.requiresApproval === false) {
       return jsonError(
-        "config must be a JSON object no larger than 8 KB.",
+        "Tool approval cannot be disabled.",
+        400,
+        "AI_TOOL_APPROVAL_REQUIRED",
+      );
+    }
+
+    const config = normalizeConfig(body.config);
+    if (body.config !== undefined && body.config !== null && config === undefined) {
+      return jsonError(
+        "config must be a plain JSON object no larger than 8 KB.",
         400,
       );
     }
 
-    const duplicate = await prisma.aiAgentTool.findUnique({
-      where: {
-        agentId_name: {
-          agentId,
-          name,
+    const result = await prisma.$transaction(async (tx) => {
+      const agent = await tx.aiAgent.findFirst({
+        where: {
+          id: agentId,
+          orgId: admin.orgId,
         },
-      },
-      select: { id: true },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+        },
+      });
+
+      if (!agent) return { error: "agent_not_found" as const };
+
+      if (agent.status === "inactive") {
+        return { error: "agent_inactive" as const };
+      }
+
+      const duplicate = await tx.aiAgentTool.findUnique({
+        where: {
+          agentId_name: {
+            agentId: agent.id,
+            name,
+          },
+        },
+        select: { id: true },
+      });
+
+      if (duplicate) return { error: "duplicate" as const };
+
+      const tool = await tx.aiAgentTool.create({
+        data: {
+          agentId: agent.id,
+          name,
+          description,
+          type: toolType,
+          enabled: false,
+          requiresApproval: true,
+          config:
+            config ??
+            ({
+              executionEnabled: false,
+              handlerRegistered: false,
+              createdBy: "admin_ai_tools_api",
+              safetyMode: "definition_only",
+            } satisfies Prisma.InputJsonObject),
+        },
+        select: toolSelect,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action: "ai_agent.tool_created",
+          entity: "AiAgentTool",
+          entityId: tool.id,
+          metadata: {
+            agentId: agent.id,
+            agentName: agent.name,
+            toolName: tool.name,
+            toolType,
+            enabled: false,
+            requiresApproval: true,
+            safetyMode: "definition_only",
+          },
+        },
+      });
+
+      return { error: null, tool };
     });
 
-    if (duplicate) {
-      return jsonError("A tool with this name already exists for the agent.", 409);
+    if (result.error === "agent_not_found") {
+      return jsonError("AI agent not found.", 404, "AGENT_NOT_FOUND");
     }
 
-    const tool = await prisma.aiAgentTool.create({
-      data: {
-        agentId,
-        name,
-        description,
-        type: body.type,
-        enabled: false,
-        requiresApproval: true,
-        config:
-          config ??
-          ({
-            executionEnabled: false,
-            handlerRegistered: false,
-            createdBy: "admin_ai_tools_api",
-            safetyMode: "definition_only",
-          } satisfies Prisma.InputJsonObject),
-      },
-      select: toolSelect,
-    });
+    if (result.error === "agent_inactive") {
+      return jsonError(
+        "Tools cannot be assigned to an inactive agent.",
+        409,
+        "AI_AGENT_INACTIVE",
+      );
+    }
+
+    if (result.error === "duplicate") {
+      return jsonError(
+        "A tool with this name already exists for the agent.",
+        409,
+        "AI_TOOL_DUPLICATE",
+      );
+    }
 
     return NextResponse.json(
       {
         success: true,
-        tool,
+        tool: result.tool,
         note: "Tool definition created in safe mode. It cannot execute yet.",
       },
       { status: 201 },
@@ -315,7 +449,11 @@ export async function POST(request: Request, context: RouteContext) {
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
     ) {
-      return jsonError("A tool with this name already exists for the agent.", 409);
+      return jsonError(
+        "A tool with this name already exists for the agent.",
+        409,
+        "AI_TOOL_DUPLICATE",
+      );
     }
 
     console.error("[ADMIN_AI_AGENT_TOOLS_POST]", error);

@@ -7,6 +7,8 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 8_192;
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
@@ -47,9 +49,9 @@ async function getAdminContext() {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: jsonError("Super Admin access is required.", 403),
+      response: jsonError("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -109,12 +111,21 @@ export async function POST(request: Request, context: RouteContext) {
     const sourceAgentId =
       typeof params?.id === "string" ? params.id.trim() : "";
 
-    if (!sourceAgentId) {
-      return jsonError("Source agent ID is required.", 400, "MISSING_AGENT_ID");
+    if (!sourceAgentId || sourceAgentId.length > 191) {
+      return jsonError("A valid source agent ID is required.", 400, "MISSING_AGENT_ID");
+    }
+
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return jsonError("Request body is too large.", 413, "BODY_TOO_LARGE");
     }
 
     let body: unknown = {};
     const rawBody = await request.text();
+
+    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+      return jsonError("Request body is too large.", 413, "BODY_TOO_LARGE");
+    }
 
     if (rawBody.trim()) {
       try {
@@ -192,21 +203,19 @@ export async function POST(request: Request, context: RouteContext) {
       return jsonError("Name cannot exceed 120 characters.", 400);
     }
 
+    if ("slug" in body && typeof body.slug !== "string") {
+      return jsonError("Slug must be a string.", 400);
+    }
+
     let cloneSlug =
       typeof body.slug === "string"
         ? makeSlug(body.slug)
         : makeSlug(`${source.slug}-copy`);
 
-    if ("slug" in body && typeof body.slug !== "string") {
-      return jsonError("Slug must be a string.", 400);
-    }
-
     if (!cloneSlug) {
       return jsonError("A valid slug could not be generated.", 400);
     }
 
-    // Generate a unique slug in this organization. The database unique
-    // constraint remains the final protection against concurrent requests.
     const slugExists = await prisma.aiAgent.findFirst({
       where: {
         orgId: admin.orgId,
@@ -265,7 +274,6 @@ export async function POST(request: Request, context: RouteContext) {
             name: tool.name,
             description: tool.description,
             type: tool.type,
-            // A clone must never inherit permission to execute a tool.
             enabled: false,
             requiresApproval: true,
             config:
@@ -294,6 +302,27 @@ export async function POST(request: Request, context: RouteContext) {
           })),
         });
       }
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action: "ai_agent.cloned",
+          entity: "AiAgent",
+          entityId: createdAgent.id,
+          metadata: {
+            sourceAgentId: source.id,
+            sourceAgentName: source.name,
+            clonedAgentName: createdAgent.name,
+            clonedAgentSlug: createdAgent.slug,
+            copiedToolCount: source.tools.length,
+            copiedWorkflowCount: source.workflows.length,
+            status: "draft",
+            canAct: false,
+            requiresApproval: true,
+          },
+        },
+      });
 
       return createdAgent;
     });

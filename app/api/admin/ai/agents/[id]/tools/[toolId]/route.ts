@@ -6,6 +6,8 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 12_000;
+
 type RouteContext = {
   params: Promise<{
     id: string;
@@ -48,17 +50,9 @@ const toolSelect = {
   updatedAt: true,
 } satisfies Prisma.AiAgentToolSelect;
 
-function errorResponse(
-  error: string,
-  status: number,
-  code?: string,
-) {
+function errorResponse(error: string, status: number, code?: string) {
   return NextResponse.json(
-    {
-      success: false,
-      error,
-      ...(code ? { code } : {}),
-    },
+    { success: false, error, ...(code ? { code } : {}) },
     { status },
   );
 }
@@ -67,18 +61,12 @@ async function getAdminContext() {
   const session = await auth();
   const user = session?.user as SessionUser | undefined;
 
-  const userId =
-    typeof user?.id === "string" ? user.id.trim() : "";
-  const orgId =
-    typeof user?.orgId === "string" ? user.orgId.trim() : "";
+  const userId = typeof user?.id === "string" ? user.id.trim() : "";
+  const orgId = typeof user?.orgId === "string" ? user.orgId.trim() : "";
   const role =
-    typeof user?.role === "string"
-      ? user.role.trim().toLowerCase()
-      : "";
+    typeof user?.role === "string" ? user.role.trim().toLowerCase() : "";
   const status =
-    typeof user?.status === "string"
-      ? user.status.trim().toLowerCase()
-      : "";
+    typeof user?.status === "string" ? user.status.trim().toLowerCase() : "";
   const accountType =
     typeof user?.accountType === "string"
       ? user.accountType.trim().toLowerCase()
@@ -88,9 +76,9 @@ async function getAdminContext() {
     return { response: errorResponse("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
-      response: errorResponse("Super Admin access is required.", 403),
+      response: errorResponse("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -111,36 +99,29 @@ async function getAdminContext() {
 
 async function getRouteIds(context: RouteContext) {
   const params = await context.params;
+  const agentId = typeof params?.id === "string" ? params.id.trim() : "";
+  const toolId =
+    typeof params?.toolId === "string" ? params.toolId.trim() : "";
 
   return {
-    agentId:
-      typeof params?.id === "string" ? params.id.trim() : "",
-    toolId:
-      typeof params?.toolId === "string"
-        ? params.toolId.trim()
-        : "",
+    agentId: agentId && agentId.length <= 191 ? agentId : "",
+    toolId: toolId && toolId.length <= 191 ? toolId : "",
   };
 }
 
-function isPlainObject(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
-function normalizeText(
-  value: unknown,
-  maxLength: number,
-): string | undefined {
+function normalizeText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== "string") return undefined;
-
   const normalized = value.trim();
   if (!normalized) return undefined;
-
   return normalized.slice(0, maxLength);
 }
 
@@ -154,18 +135,77 @@ function isToolType(value: unknown): value is AiToolType {
 function normalizeConfig(
   value: unknown,
 ): Prisma.InputJsonObject | typeof Prisma.DbNull | undefined {
-  if (value === undefined) return undefined;
   if (value === null) return Prisma.DbNull;
   if (!isPlainObject(value)) return undefined;
 
   try {
     const serialized = JSON.stringify(value);
-    if (!serialized || serialized.length > 8_000) return undefined;
-
+    if (
+      !serialized ||
+      new TextEncoder().encode(serialized).byteLength > 8_000
+    ) {
+      return undefined;
+    }
     return JSON.parse(serialized) as Prisma.InputJsonObject;
   } catch {
     return undefined;
   }
+}
+
+async function readJsonBody(
+  request: Request,
+): Promise<
+  | { success: true; body: Record<string, unknown> }
+  | { success: false; response: NextResponse }
+> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declaredLength = Number(contentLength);
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength > MAX_BODY_BYTES
+    ) {
+      return {
+        success: false,
+        response: errorResponse(
+          "Request body is too large.",
+          413,
+          "BODY_TOO_LARGE",
+        ),
+      };
+    }
+  }
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    return {
+      success: false,
+      response: errorResponse(
+        "Request body is too large.",
+        413,
+        "BODY_TOO_LARGE",
+      ),
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) : null;
+  } catch {
+    return {
+      success: false,
+      response: errorResponse("Invalid JSON request body.", 400),
+    };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return {
+      success: false,
+      response: errorResponse("Request body must be a JSON object.", 400),
+    };
+  }
+
+  return { success: true, body: parsed };
 }
 
 async function findOwnedTool(
@@ -173,15 +213,11 @@ async function findOwnedTool(
   agentId: string,
   toolId: string,
 ) {
-  // The relation filter ensures a tool cannot be accessed by guessing
-  // another organization's agent or tool ID.
   return prisma.aiAgentTool.findFirst({
     where: {
       id: toolId,
       agentId,
-      agent: {
-        orgId,
-      },
+      agent: { orgId },
     },
     select: toolSelect,
   });
@@ -191,34 +227,31 @@ async function findOwnedTool(
  * GET /api/admin/ai/agents/[id]/tools/[toolId]
  * Returns one tool definition belonging to the agent and organization.
  */
-export async function GET(
-  _request: Request,
-  context: RouteContext,
-) {
+export async function GET(_request: Request, context: RouteContext) {
   try {
     const admin = await getAdminContext();
     if ("response" in admin) return admin.response;
 
     const { agentId, toolId } = await getRouteIds(context);
     if (!agentId || !toolId) {
-      return errorResponse("Agent ID and tool ID are required.", 400);
+      return errorResponse(
+        "Valid agent ID and tool ID are required.",
+        400,
+        "INVALID_ROUTE_ID",
+      );
     }
 
-    const tool = await findOwnedTool(
-      admin.orgId,
-      agentId,
-      toolId,
-    );
-
+    const tool = await findOwnedTool(admin.orgId, agentId, toolId);
     if (!tool) {
-      return errorResponse("AI agent tool not found.", 404);
+      return errorResponse("AI agent tool not found.", 404, "TOOL_NOT_FOUND");
     }
 
     return NextResponse.json({
       success: true,
       tool,
       executionEnabled: false,
-      note: "This endpoint manages tool definitions only. It does not execute tools.",
+      note:
+        "This endpoint manages tool definitions only. It does not execute tools.",
     });
   } catch (error) {
     console.error("[ADMIN_AI_AGENT_TOOL_GET]", error);
@@ -229,67 +262,64 @@ export async function GET(
 /**
  * PATCH /api/admin/ai/agents/[id]/tools/[toolId]
  *
- * Supported fields:
- *   name, description, type, config
- *   enabled: false only (safe disable)
- *   requiresApproval: true only
- *
- * Enabling tools or removing the approval requirement is deliberately
- * blocked until a trusted server-side handler and approval workflow exist.
+ * Editable fields: name, description, type, config.
+ * Safe changes: enabled=false and requiresApproval=true only.
+ * Tool execution remains disabled through this endpoint.
  */
-export async function PATCH(
-  request: Request,
-  context: RouteContext,
-) {
+export async function PATCH(request: Request, context: RouteContext) {
   try {
     const admin = await getAdminContext();
     if ("response" in admin) return admin.response;
 
     const { agentId, toolId } = await getRouteIds(context);
     if (!agentId || !toolId) {
-      return errorResponse("Agent ID and tool ID are required.", 400);
+      return errorResponse(
+        "Valid agent ID and tool ID are required.",
+        400,
+        "INVALID_ROUTE_ID",
+      );
     }
 
-    const existing = await findOwnedTool(
-      admin.orgId,
-      agentId,
-      toolId,
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.success) return parsedBody.response;
+
+    const body = parsedBody.body;
+    const allowedKeys = new Set([
+      "name",
+      "description",
+      "type",
+      "config",
+      "enabled",
+      "requiresApproval",
+    ]);
+    const unsupportedKeys = Object.keys(body).filter(
+      (key) => !allowedKeys.has(key),
     );
 
+    if (unsupportedKeys.length > 0) {
+      return errorResponse(
+        `Unsupported fields: ${unsupportedKeys.join(", ")}`,
+        400,
+        "UNSUPPORTED_FIELDS",
+      );
+    }
+
+    const existing = await findOwnedTool(admin.orgId, agentId, toolId);
     if (!existing) {
-      return errorResponse("AI agent tool not found.", 404);
+      return errorResponse("AI agent tool not found.", 404, "TOOL_NOT_FOUND");
     }
 
-    let body: Record<string, unknown>;
-
-    try {
-      const parsed: unknown = await request.json();
-
-      if (!isPlainObject(parsed)) {
-        return errorResponse("Request body must be a JSON object.", 400);
-      }
-
-      body = parsed;
-    } catch {
-      return errorResponse("Invalid JSON request body.", 400);
-    }
-
-    const data: Prisma.AiAgentToolUpdateInput = {};
+    const data: Prisma.AiAgentToolUpdateManyMutationInput = {};
     const errors: string[] = [];
 
     if (Object.prototype.hasOwnProperty.call(body, "name")) {
       const name = normalizeText(body.name, 120);
-
-      if (!name) {
-        errors.push("name must be a non-empty string.");
-      } else {
-        data.name = name;
-      }
+      if (!name) errors.push("name must be a non-empty string.");
+      else data.name = name;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "description")) {
       const description = normalizeText(body.description, 1_000);
-
       if (!description) {
         errors.push("description must be a non-empty string.");
       } else {
@@ -315,16 +345,9 @@ export async function PATCH(
       }
     }
 
-    if (
-      Object.prototype.hasOwnProperty.call(
-        body,
-        "requiresApproval",
-      )
-    ) {
+    if (Object.prototype.hasOwnProperty.call(body, "requiresApproval")) {
       if (body.requiresApproval !== true) {
-        errors.push(
-          "requiresApproval must remain true until the approved execution framework is implemented.",
-        );
+        errors.push("requiresApproval must remain true.");
       } else {
         data.requiresApproval = true;
       }
@@ -332,10 +355,9 @@ export async function PATCH(
 
     if (Object.prototype.hasOwnProperty.call(body, "config")) {
       const config = normalizeConfig(body.config);
-
       if (config === undefined) {
         errors.push(
-          "config must be a JSON object no larger than 8 KB, or null.",
+          "config must be a plain JSON object no larger than 8 KB, or null.",
         );
       } else {
         data.config = config;
@@ -354,21 +376,76 @@ export async function PATCH(
     }
 
     if (Object.keys(data).length === 0) {
+      return errorResponse("No supported fields were provided.", 400);
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const updatedCount = await tx.aiAgentTool.updateMany({
+        where: {
+          id: existing.id,
+          agentId,
+          agent: { orgId: admin.orgId },
+          updatedAt: existing.updatedAt,
+        },
+        data,
+      });
+
+      if (updatedCount.count !== 1) {
+        return { error: "conflict" as const };
+      }
+
+      const tool = await tx.aiAgentTool.findFirst({
+        where: {
+          id: existing.id,
+          agentId,
+          agent: { orgId: admin.orgId },
+        },
+        select: toolSelect,
+      });
+
+      if (!tool) return { error: "not_found" as const };
+
+      await tx.auditLog.create({
+        data: {
+          orgId: admin.orgId,
+          userId: admin.userId,
+          action: "ai_agent.tool_updated",
+          entity: "AiAgentTool",
+          entityId: tool.id,
+          metadata: {
+            agentId,
+            toolName: tool.name,
+            previousName: existing.name,
+            previousType: existing.type,
+            type: tool.type,
+            previousEnabled: existing.enabled,
+            enabled: tool.enabled,
+            previousRequiresApproval: existing.requiresApproval,
+            requiresApproval: true,
+            executionEnabled: false,
+            changedFields: Object.keys(data),
+          },
+        },
+      });
+
+      return { error: null, tool };
+    });
+
+    if (result.error === "conflict") {
       return errorResponse(
-        "No supported fields were provided.",
-        400,
+        "The tool changed while you were updating it. Refresh and try again.",
+        409,
+        "TOOL_UPDATE_CONFLICT",
       );
     }
 
-    const tool = await prisma.aiAgentTool.update({
-      where: { id: existing.id },
-      data,
-      select: toolSelect,
-    });
+    if (result.error === "not_found") {
+      return errorResponse("AI agent tool not found.", 404, "TOOL_NOT_FOUND");
+    }
 
     return NextResponse.json({
       success: true,
-      tool,
+      tool: result.tool,
       executionEnabled: false,
       note: "Tool settings updated. Execution remains disabled.",
     });
@@ -390,7 +467,6 @@ export async function PATCH(
 }
 
 /**
- * DELETE is intentionally not exposed here.
- * Disable a tool with PATCH { "enabled": false } instead, preserving
- * configuration and auditability while the execution framework is built.
+ * DELETE is intentionally not exposed.
+ * Disable a tool with PATCH { "enabled": false } instead.
  */

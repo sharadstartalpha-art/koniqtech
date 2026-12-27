@@ -501,6 +501,11 @@ model User {
 
   partnerMembership PartnerMember?
 
+  presentedPartnerMeetings              PartnerMeeting[]                 @relation("PartnerMeetingPresenter")
+  partnerMeetingPresenterHistory        PartnerMeetingPresenterHistory[] @relation("PresenterHistoryUser")
+  changedPartnerMeetingPresenterHistory PartnerMeetingPresenterHistory[] @relation("PresenterHistoryChangedBy")
+  defaultAiSalesPartnerConfigs          AiSalesPartnerConfig[]           @relation("AiSalesPartnerDefaultPresenter")
+
   opportunities Opportunity[] @relation("OpportunityOwner")
 
   aiConversations AiConversation[] @relation("AiUserConversations")
@@ -6045,6 +6050,8 @@ model AiAgent {
 
   createdBy User? @relation("AiAgentCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
+  salesPartnerConfig AiSalesPartnerConfig?
+
   tools AiAgentTool[]
 
   workflows  AiWorkflow[]
@@ -6708,13 +6715,14 @@ model SalesPartner {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  organization Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  members      PartnerMember[]
-  agreements   PartnerAgreement[]
-  leads        PartnerLead[]
-  commissions  PartnerCommission[]
-  payouts      PartnerPayout[]
-  invitations  PartnerInvitation[]
+  organization         Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  members              PartnerMember[]
+  agreements           PartnerAgreement[]
+  leads                PartnerLead[]
+  commissions          PartnerCommission[]
+  payouts              PartnerPayout[]
+  invitations          PartnerInvitation[]
+  aiSalesPartnerConfig AiSalesPartnerConfig?
 
   @@index([orgId])
   @@index([status])
@@ -6852,15 +6860,19 @@ model PartnerMeeting {
   status              String   @default("scheduled")
   hostName            String?
   hostEmail           String?
+  presenterUserId     String?
   notes               String?  @db.Text
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  lead      PartnerLead    @relation(fields: [partnerLeadId], references: [id], onDelete: Cascade)
-  scheduler PartnerMember? @relation("PartnerMeetingScheduler", fields: [scheduledByMemberId], references: [id], onDelete: SetNull)
+  lead             PartnerLead                      @relation(fields: [partnerLeadId], references: [id], onDelete: Cascade)
+  scheduler        PartnerMember?                   @relation("PartnerMeetingScheduler", fields: [scheduledByMemberId], references: [id], onDelete: SetNull)
+  presenter        User?                            @relation("PartnerMeetingPresenter", fields: [presenterUserId], references: [id], onDelete: SetNull)
+  presenterHistory PartnerMeetingPresenterHistory[]
 
   @@index([partnerLeadId])
   @@index([scheduledByMemberId])
+  @@index([presenterUserId])
   @@index([meetingDate])
   @@index([status])
 }
@@ -7125,4 +7137,102 @@ model TrialSettings {
   enabled      Boolean  @default(true)
   durationDays Int      @default(14)
   updatedAt    DateTime @updatedAt
+}
+
+// =============================================================
+// AI SALES PARTNER (ADDITIVE)
+// Uses the existing SalesPartner + PartnerInvitation +
+// PartnerAccount + PartnerMember authentication lifecycle.
+// =============================================================
+
+model AiSalesPartnerConfig {
+  id                     String   @id @default(uuid())
+  partnerId              String   @unique
+  aiAgentId              String?  @unique
+  enabled                Boolean  @default(false)
+  autonomousProspecting  Boolean  @default(true)
+  autonomousOutreach     Boolean  @default(true)
+  autonomousFollowUps    Boolean  @default(true)
+  autonomousDemoBooking  Boolean  @default(true)
+  dailyProspectLimit     Int      @default(50)
+  dailyEmailLimit        Int      @default(30)
+  dailyCallLimit         Int      @default(20)
+  workingHoursStart      String?  @default("09:00")
+  workingHoursEnd        String?  @default("18:00")
+  workingTimezone        String?  @default("UTC")
+  defaultPresenterUserId String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  partner          SalesPartner                @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  aiAgent          AiAgent?                    @relation(fields: [aiAgentId], references: [id], onDelete: SetNull)
+  defaultPresenter User?                       @relation("AiSalesPartnerDefaultPresenter", fields: [defaultPresenterUserId], references: [id], onDelete: SetNull)
+  markets          AiSalesPartnerMarket[]
+  integrations     AiSalesPartnerIntegration[]
+
+  @@index([enabled])
+  @@index([defaultPresenterUserId])
+}
+
+model AiSalesPartnerMarket {
+  id          String   @id @default(uuid())
+  configId    String
+  countryCode String?
+  countryName String
+  region      String?
+  industries  String[] @default([])
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  config AiSalesPartnerConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId])
+  @@index([countryCode])
+  @@index([enabled])
+}
+
+model AiSalesPartnerIntegration {
+  id                    String    @id @default(uuid())
+  configId              String
+  provider              String
+  integrationType       String
+  accountEmail          String?
+  accountName           String?
+  providerAccountId     String?
+  accessTokenEncrypted  String?   @db.Text
+  refreshTokenEncrypted String?   @db.Text
+  secretEncrypted       String?   @db.Text
+  tokenExpiresAt        DateTime?
+  scopes                String[]  @default([])
+  status                String    @default("disconnected")
+  metadata              Json?
+  connectedAt           DateTime?
+  lastCheckedAt         DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  config AiSalesPartnerConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId])
+  @@index([integrationType])
+  @@index([status])
+}
+
+model PartnerMeetingPresenterHistory {
+  id              String   @id @default(uuid())
+  meetingId       String
+  presenterUserId String?
+  changedByUserId String?
+  action          String   @default("assigned")
+  notes           String?  @db.Text
+  createdAt       DateTime @default(now())
+
+  meeting   PartnerMeeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  presenter User?          @relation("PresenterHistoryUser", fields: [presenterUserId], references: [id], onDelete: SetNull)
+  changedBy User?          @relation("PresenterHistoryChangedBy", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([meetingId])
+  @@index([presenterUserId])
+  @@index([createdAt])
 }

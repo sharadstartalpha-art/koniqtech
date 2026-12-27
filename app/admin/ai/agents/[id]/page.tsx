@@ -22,14 +22,14 @@ type SessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 const ALLOWED_MODELS = [
-  "gpt-4o",
-  "gpt-4o-mini",
-  "gpt-4.1",
-  "gpt-4.1-mini",
-];
+  "gpt-5.6-luna",
+  "gpt-5.6-terra",
+  "gpt-5.6-sol",
+] as const;
 
 function dateLabel(value: Date) {
   return new Intl.DateTimeFormat("en", {
@@ -52,6 +52,7 @@ async function updateAgent(formData: FormData) {
 
   const user = session.user as typeof session.user & SessionUser;
   if (
+    String(user.accountType ?? "").trim().toLowerCase() !== "internal" ||
     String(user.role ?? "").trim().toLowerCase() !== "super_admin" ||
     String(user.status ?? "").trim().toLowerCase() !== "active"
   ) {
@@ -83,29 +84,108 @@ async function updateAgent(formData: FormData) {
     redirect(`/admin/ai/agents/${id}?error=tokens`);
   }
 
-  const model = modelInput && ALLOWED_MODELS.includes(modelInput) ? modelInput : null;
-  if (modelInput && !model) redirect(`/admin/ai/agents/${id}?error=model`);
+  if (id.length > 191) redirect("/admin/ai/agents?error=missing-id");
 
-  // Scope the write to the authenticated platform organization.
-  const result = await prisma.aiAgent.updateMany({
-    where: { id, orgId: user.orgId },
-    data: {
-      name,
-      description: description || null,
-      instructions,
-      model,
-      temperature,
-      maxTokens,
-      // Deliberately do not change status, permissions, tools, or execution config here.
-    },
+  const model = modelInput || null;
+
+  // Update the agent and write its audit event atomically. Never copy the
+  // complete system instructions into audit metadata.
+  await prisma.$transaction(async (tx) => {
+    const existingAgent = await tx.aiAgent.findFirst({
+      where: { id, orgId: user.orgId },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        instructions: true,
+        model: true,
+        temperature: true,
+        maxTokens: true,
+      },
+    });
+
+    if (!existingAgent) notFound();
+
+    const isSupportedModel = ALLOWED_MODELS.includes(
+      modelInput as (typeof ALLOWED_MODELS)[number],
+    );
+    const isUnchangedLegacyModel =
+      Boolean(modelInput) && modelInput === (existingAgent.model ?? "");
+
+    if (modelInput && !isSupportedModel && !isUnchangedLegacyModel) {
+      redirect(`/admin/ai/agents/${encodeURIComponent(id)}?error=model`);
+    }
+
+    const nextDescription = description || null;
+    const changedFields: string[] = [];
+    const previous: Record<string, string | number | null> = {};
+    const updated: Record<string, string | number | null> = {};
+
+    const trackChange = (
+      field: string,
+      before: string | number | null,
+      after: string | number | null,
+    ) => {
+      if (before !== after) {
+        changedFields.push(field);
+        previous[field] = before;
+        updated[field] = after;
+      }
+    };
+
+    trackChange("name", existingAgent.name, name);
+    trackChange("description", existingAgent.description, nextDescription);
+    trackChange("model", existingAgent.model, model);
+    trackChange("temperature", existingAgent.temperature, temperature);
+    trackChange("maxTokens", existingAgent.maxTokens, maxTokens);
+
+    const instructionsChanged = existingAgent.instructions !== instructions;
+    if (instructionsChanged) changedFields.push("instructions");
+
+    const result = await tx.aiAgent.updateMany({
+      where: { id, orgId: user.orgId },
+      data: {
+        name,
+        description: nextDescription,
+        instructions,
+        model,
+        temperature,
+        maxTokens,
+        // Status, permissions, tools and execution config remain unchanged.
+      },
+    });
+
+    if (result.count !== 1) notFound();
+
+    if (changedFields.length > 0) {
+      await tx.auditLog.create({
+        data: {
+          orgId: user.orgId,
+          userId: user.id,
+          action: "ai_agent.updated",
+          entity: "AiAgent",
+          entityId: id,
+          metadata: {
+            changedFields,
+            previous,
+            updated,
+            instructionsChanged,
+            instructionLengths: instructionsChanged
+              ? {
+                  previous: existingAgent.instructions.length,
+                  updated: instructions.length,
+                }
+              : null,
+          },
+        },
+      });
+    }
   });
-
-  if (result.count !== 1) notFound();
 
   revalidatePath(`/admin/ai/agents/${id}`);
   revalidatePath("/admin/ai/agents");
   revalidatePath("/admin/ai/workforce");
-  redirect(`/admin/ai/agents/${id}?saved=1`);
+  redirect(`/admin/ai/agents/${encodeURIComponent(id)}?saved=1`);
 }
 
 function Metric({
@@ -140,6 +220,7 @@ export default async function AIAgentDetailPage({
 
   const user = session.user as typeof session.user & SessionUser;
   if (
+    String(user.accountType ?? "").trim().toLowerCase() !== "internal" ||
     String(user.role ?? "").trim().toLowerCase() !== "super_admin" ||
     String(user.status ?? "").trim().toLowerCase() !== "active"
   ) {
@@ -306,7 +387,14 @@ export default async function AIAgentDetailPage({
                 <select id="model" name="model" defaultValue={agent.model ?? ""}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm outline-none focus:border-blue-500">
                   <option value="">Use system default</option>
-                  {ALLOWED_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
+                  {agent.model && !ALLOWED_MODELS.includes(agent.model as (typeof ALLOWED_MODELS)[number]) && (
+                    <option value={agent.model}>
+                      {agent.model} (existing legacy model — unchanged only)
+                    </option>
+                  )}
+                  {ALLOWED_MODELS.map((model) => (
+                    <option key={model} value={model}>{model}</option>
+                  ))}
                 </select>
               </div>
               <div>

@@ -312,6 +312,8 @@ export async function runWorkforceTask(
         "AGENT-SPECIFIC INSTRUCTIONS:",
         agent.instructions.trim(),
       ].join("\n\n"),
+      temperature: agent.temperature,
+      maxOutputTokens: agent.maxTokens,
     });
 
     const completedAt = new Date();

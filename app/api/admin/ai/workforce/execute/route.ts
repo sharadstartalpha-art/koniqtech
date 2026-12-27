@@ -65,10 +65,10 @@ async function getAdminContext(): Promise<
     return { response: jsonError("Unauthorized.", 401, "UNAUTHORIZED") };
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (role !== "super_admin" || accountType !== "internal") {
     return {
       response: jsonError(
-        "Super Admin access is required.",
+        "Internal Super Admin access is required.",
         403,
         "FORBIDDEN",
       ),

@@ -24,6 +24,10 @@ function errorResponse(message: string, status: number, code: string) {
   );
 }
 
+function normalize(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
@@ -36,14 +40,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function getAgentId(payload: unknown): string | null {
   if (!isPlainObject(payload)) return null;
 
-  if (typeof payload.agentId === "string" && payload.agentId.trim()) {
+  if (
+    typeof payload.agentId === "string" &&
+    payload.agentId.trim() &&
+    payload.agentId.trim().length <= 191
+  ) {
     return payload.agentId.trim();
   }
 
   if (
     isPlainObject(payload.agent) &&
     typeof payload.agent.id === "string" &&
-    payload.agent.id.trim()
+    payload.agent.id.trim() &&
+    payload.agent.id.trim().length <= 191
   ) {
     return payload.agent.id.trim();
   }
@@ -70,7 +79,7 @@ async function authorizeAdmin() {
   const session = await auth();
   const user = session?.user as SessionUser | undefined;
 
-  if (!user?.id) {
+  if (!user?.id || !user.id.trim()) {
     return {
       user: null,
       response: errorResponse(
@@ -81,7 +90,7 @@ async function authorizeAdmin() {
     };
   }
 
-  if (String(user.accountType ?? "").toLowerCase() !== "internal") {
+  if (normalize(user.accountType) !== "internal") {
     return {
       user: null,
       response: errorResponse(
@@ -92,7 +101,7 @@ async function authorizeAdmin() {
     };
   }
 
-  if (String(user.status ?? "").toLowerCase() !== "active") {
+  if (normalize(user.status) !== "active") {
     return {
       user: null,
       response: errorResponse(
@@ -115,7 +124,7 @@ async function authorizeAdmin() {
     };
   }
 
-  const role = String(user.role ?? "").toLowerCase();
+  const role = normalize(user.role);
   if (role !== "super_admin" && role !== "owner") {
     return {
       user: null,
@@ -220,7 +229,12 @@ export async function GET(
       canExecute:
         status === "approved" &&
         executionStatus === "not_started" &&
-        Boolean(agent?.id && agent.status === "active" && agent.canAct),
+        Boolean(
+          agent?.id &&
+            agent.status === "active" &&
+            agent.canAct &&
+            agent.requiresApproval,
+        ),
       // Failed or ambiguous executions must be reconciled, never retried
       // automatically from this detail endpoint.
       canRetry: false,

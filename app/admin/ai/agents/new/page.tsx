@@ -20,6 +20,7 @@ type SessionUser = {
   orgId?: string;
   role?: string;
   status?: string;
+  accountType?: string;
 };
 
 async function createAgent(formData: FormData) {
@@ -30,6 +31,7 @@ async function createAgent(formData: FormData) {
 
   const user = session.user as typeof session.user & SessionUser;
   if (
+    String(user.accountType ?? "").trim().toLowerCase() !== "internal" ||
     String(user.role ?? "").trim().toLowerCase() !== "super_admin" ||
     String(user.status ?? "").trim().toLowerCase() !== "active"
   ) {
@@ -70,10 +72,9 @@ async function createAgent(formData: FormData) {
   // Only allow model identifiers from this fixed allowlist.
   // Add a model here only after confirming it is enabled for your OpenAI account.
   const allowedModels = new Set([
-    "gpt-4o",
-    "gpt-4o-mini",
-    "gpt-4.1",
-    "gpt-4.1-mini",
+    "gpt-5.6-luna",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol",
   ]);
 
   const model = modelInput && allowedModels.has(modelInput) ? modelInput : null;
@@ -158,6 +159,7 @@ export default async function NewAIAgentPage({
 
   const user = session.user as typeof session.user & SessionUser;
   if (
+    String(user.accountType ?? "").trim().toLowerCase() !== "internal" ||
     String(user.role ?? "").trim().toLowerCase() !== "super_admin" ||
     String(user.status ?? "").trim().toLowerCase() !== "active"
   ) {
@@ -288,13 +290,12 @@ export default async function NewAIAgentPage({
                 <select
                   id="model"
                   name="model"
-                  defaultValue="gpt-4o-mini"
+                  defaultValue="gpt-5.6-luna"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
-                  <option value="gpt-4o-mini">GPT-4o mini · economical</option>
-                  <option value="gpt-4o">GPT-4o · general purpose</option>
-                  <option value="gpt-4.1-mini">GPT-4.1 mini</option>
-                  <option value="gpt-4.1">GPT-4.1 · advanced</option>
+                  <option value="gpt-5.6-luna">GPT-5.6 Luna · economical</option>
+                  <option value="gpt-5.6-terra">GPT-5.6 Terra · advanced</option>
+                  <option value="gpt-5.6-sol">GPT-5.6 Sol · highest capability</option>
                 </select>
                 <FieldError error={error} code="model" message="Select a supported model." />
               </div>

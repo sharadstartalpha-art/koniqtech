@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 type DirectorSessionUser = Session["user"] & {
   role?: string;
   status?: string;
-  isInternalEmployee?: boolean;
+  accountType?: string;
 };
 
 function isSuperAdmin(session: Session | null): boolean {
@@ -20,7 +20,7 @@ function isSuperAdmin(session: Session | null): boolean {
   return (
     String(user.role ?? "").trim().toLowerCase() === "super_admin" &&
     String(user.status ?? "").trim().toLowerCase() === "active" &&
-    user.isInternalEmployee === true
+    String(user.accountType ?? "").trim().toLowerCase() === "internal"
   );
 }
 

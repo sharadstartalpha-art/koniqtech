@@ -19,7 +19,8 @@ type SessionUser = {
   accountType?: string | null;
 };
 
-const MAX_TEST_PROMPT_LENGTH = 3000;
+const MAX_REQUEST_BYTES = 8_192;
+const MAX_TEST_PROMPT_LENGTH = 3_000;
 const DEFAULT_TEST_PROMPT =
   "Introduce yourself, explain your role, and describe the tasks you are configured to help with. Do not claim to have performed any actions.";
 
@@ -62,9 +63,12 @@ async function getAdminContext() {
     return { response: jsonError("Unauthorized.", 401) } as const;
   }
 
-  if (role !== "super_admin" || accountType === "partner") {
+  if (
+    role !== "super_admin" ||
+    accountType !== "internal"
+  ) {
     return {
-      response: jsonError("Super Admin access is required.", 403),
+      response: jsonError("Internal Super Admin access is required.", 403),
     } as const;
   }
 
@@ -83,16 +87,85 @@ async function getAdminContext() {
   return { userId, orgId } as const;
 }
 
+async function readJsonBody(request: Request): Promise<
+  | { success: true; body: Record<string, unknown> }
+  | { success: false; response: NextResponse }
+> {
+  const contentLength = request.headers.get("content-length");
+
+  if (contentLength) {
+    const declaredLength = Number(contentLength);
+    if (
+      !Number.isFinite(declaredLength) ||
+      declaredLength < 0 ||
+      declaredLength > MAX_REQUEST_BYTES
+    ) {
+      return {
+        success: false,
+        response: jsonError("Request body exceeds the 8 KB limit.", 413),
+      };
+    }
+  }
+
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return {
+      success: false,
+      response: jsonError("Unable to read request body.", 400),
+    };
+  }
+
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BYTES) {
+    return {
+      success: false,
+      response: jsonError("Request body exceeds the 8 KB limit.", 413),
+    };
+  }
+
+  if (!rawBody.trim()) {
+    return { success: true, body: {} };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return {
+      success: false,
+      response: jsonError("Request body must contain valid JSON.", 400),
+    };
+  }
+
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed)
+  ) {
+    return {
+      success: false,
+      response: jsonError("Request body must be a JSON object.", 400),
+    };
+  }
+
+  return {
+    success: true,
+    body: parsed as Record<string, unknown>,
+  };
+}
+
 /**
  * POST /api/admin/ai/agents/[id]/test
  *
- * Runs a safe, read-only test of an agent's instructions using the
- * existing KoniqTech AI core. No tools or external actions are executed.
+ * Runs an isolated, read-only test of an agent's instructions.
+ * It does not load CRM context, execute tools, or perform external actions.
  *
  * Optional body: { "prompt": "..." }
  */
 export async function POST(request: Request, context: RouteContext) {
   let executionId: string | null = null;
+  let executionOrgId: string | null = null;
 
   try {
     const admin = await getAdminContext();
@@ -102,33 +175,20 @@ export async function POST(request: Request, context: RouteContext) {
     const agentId =
       typeof params?.id === "string" ? params.id.trim() : "";
 
-    if (!agentId) {
-      return jsonError("Agent ID is required.", 400, "MISSING_AGENT_ID");
+    if (!agentId || agentId.length > 191) {
+      return jsonError(
+        "A valid agent ID is required.",
+        400,
+        "MISSING_OR_INVALID_AGENT_ID",
+      );
     }
 
-    let body: unknown = {};
-    const rawBody = await request.text();
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.success) return parsedBody.response;
 
-    if (rawBody.trim()) {
-      try {
-        body = JSON.parse(rawBody);
-      } catch {
-        return jsonError("Request body must contain valid JSON.", 400);
-      }
-    }
-
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      Array.isArray(body)
-    ) {
-      return jsonError("Request body must be a JSON object.", 400);
-    }
-
-    const bodyRecord = body as Record<string, unknown>;
-    const allowedKeys = new Set(["prompt"]);
-    const unsupportedKeys = Object.keys(bodyRecord).filter(
-      (key) => !allowedKeys.has(key),
+    const body = parsedBody.body;
+    const unsupportedKeys = Object.keys(body).filter(
+      (key) => key !== "prompt",
     );
 
     if (unsupportedKeys.length > 0) {
@@ -139,9 +199,16 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
+    if (
+      body.prompt !== undefined &&
+      typeof body.prompt !== "string"
+    ) {
+      return jsonError("prompt must be a string.", 400);
+    }
+
     const prompt =
-      typeof bodyRecord.prompt === "string"
-        ? bodyRecord.prompt.trim()
+      typeof body.prompt === "string"
+        ? body.prompt.trim()
         : DEFAULT_TEST_PROMPT;
 
     if (!prompt) {
@@ -204,19 +271,26 @@ export async function POST(request: Request, context: RouteContext) {
     });
 
     executionId = execution.id;
+    executionOrgId = admin.orgId;
 
     const result = await runAiCore({
       prompt,
       model: agent.model,
-      // Deliberately omit orgId and CRM context: this is an isolated
-      // instruction test and should not retrieve tenant CRM records.
+      temperature: agent.temperature,
+      maxOutputTokens: agent.maxTokens,
+      // Deliberately omit orgId and CRM context. This test must not
+      // retrieve tenant CRM records or expose customer data.
       systemInstructions: `${agent.instructions.trim()}\n\n${TEST_SAFETY_INSTRUCTIONS}`,
     });
 
     const completedAt = new Date();
 
-    await prisma.aiExecution.update({
-      where: { id: execution.id },
+    const completed = await prisma.aiExecution.updateMany({
+      where: {
+        id: execution.id,
+        orgId: admin.orgId,
+        status: "running",
+      },
       data: {
         status: "completed",
         model: result.model,
@@ -235,6 +309,10 @@ export async function POST(request: Request, context: RouteContext) {
         completedAt,
       },
     });
+
+    if (completed.count !== 1) {
+      throw new Error("Agent test execution record could not be finalized.");
+    }
 
     return NextResponse.json({
       success: true,
@@ -268,31 +346,30 @@ export async function POST(request: Request, context: RouteContext) {
   } catch (error) {
     console.error("[ADMIN_AI_AGENT_TEST]", error);
 
-    if (executionId) {
+    if (executionId && executionOrgId) {
       try {
-        await prisma.aiExecution.update({
-          where: { id: executionId },
+        await prisma.aiExecution.updateMany({
+          where: {
+            id: executionId,
+            orgId: executionOrgId,
+            status: "running",
+          },
           data: {
             status: "failed",
             error:
               error instanceof Error
-                ? error.message.slice(0, 2000)
+                ? error.message.slice(0, 2_000)
                 : "Unknown agent test error.",
             completedAt: new Date(),
           },
         });
       } catch (loggingError) {
-        console.error(
-          "[ADMIN_AI_AGENT_TEST_LOG_UPDATE]",
-          loggingError,
-        );
+        console.error("[ADMIN_AI_AGENT_TEST_LOG_UPDATE]", loggingError);
       }
     }
 
     const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to test the AI agent.";
+      error instanceof Error ? error.message : "Unable to test the AI agent.";
 
     if (message.includes("OPENAI_API_KEY is not configured")) {
       return jsonError(

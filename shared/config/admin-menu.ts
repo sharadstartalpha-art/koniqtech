@@ -25,10 +25,7 @@ import {
   Boxes,
   ShoppingCart,
   Wrench,
-  Brain,
   Bot,
-  Cpu,
-  FileSearch,
   BarChart3,
   TrendingUp,
   PieChart,
@@ -49,7 +46,6 @@ import {
   MonitorPlay,
   Send,
   UserCheck,
-  Workflow,
 } from "lucide-react"
 
 /* ===========================================================
@@ -253,92 +249,81 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
   },
 
   /* ------------------------------------------------------ */
-  /* AI Workforce */
+  /* AI Sales Partner */
   /* ------------------------------------------------------ */
 
   {
-    title: "AI Workforce",
+    title: "AI Sales Partner",
     items: [
       {
-        label: "AI Command Center",
-        href: "/admin/ai",
-        icon: Brain,
+        label: "Dashboard",
+        href: "/admin/ai-sales",
+        icon: LayoutDashboard,
       },
       {
-        label: "AI Director Chat",
-        href: "/admin/ai-sales/director",
-        icon: MessageSquare,
-        badge: "NEW",
-      },
-      {
-        label: "AI Workforce",
-        href: "/admin/ai/workforce",
-        icon: Users,
-      },
-      {
-  label: "Agent Builder",
-  href: "/admin/ai/agents",
-  icon: Bot,
-},
-      {
-        label: "Countries & Markets",
-        href: "/admin/ai/countries",
+        label: "Partners",
+        href: "/admin/ai-sales/partners",
         icon: Building2,
       },
       {
-        label: "Channels & Integrations",
-        href: "/admin/ai/channels",
-        icon: PlugZap,
+        label: "Agents",
+        href: "/admin/ai-sales/agents",
+        icon: Bot,
       },
       {
-        label: "Campaign Management",
-        href: "/admin/ai/campaigns",
-        icon: Megaphone,
-      },
-      {
-        label: "Demo Management",
-        href: "/admin/ai/demos",
-        icon: Presentation,
-      },
-      {
-        label: "Growth & Analytics",
-        href: "/admin/ai/analytics",
-        icon: TrendingUp,
-      },
-      {
-        label: "Budgets & Usage",
-        href: "/admin/ai/usage",
-        icon: Cpu,
-      },
-      {
-        label: "Approvals & Permissions",
-        href: "/admin/ai/approvals",
-        icon: ShieldCheck,
-      },
-      {
-        label: "Activity Logs",
-        href: "/admin/ai/logs",
-        icon: FileSearch,
-      },
-      {
-        label: "Lead Finder",
-        href: "/admin/ai/lead-finder",
+        label: "Lead Discovery",
+        href: "/admin/ai-sales/lead-discovery",
         icon: Target,
       },
       {
-        label: "Lead Qualification",
-        href: "/admin/ai/lead-qualification",
+        label: "Qualification",
+        href: "/admin/ai-sales/qualification",
         icon: UserCheck,
       },
       {
-        label: "AI Outreach",
-        href: "/admin/ai/outreach",
+        label: "Campaigns",
+        href: "/admin/ai-sales/campaigns",
+        icon: Megaphone,
+      },
+      {
+        label: "Follow-ups",
+        href: "/admin/ai-sales/follow-ups",
         icon: Mail,
       },
       {
-        label: "AI Automations",
-        href: "/admin/ai/automations",
-        icon: Workflow,
+        label: "Demos",
+        href: "/admin/ai-sales/demos",
+        icon: Presentation,
+      },
+      {
+        label: "Approvals",
+        href: "/admin/ai-sales/approvals",
+        icon: ShieldCheck,
+      },
+      {
+        label: "Workforce",
+        href: "/admin/ai-sales/workforce",
+        icon: Users,
+      },
+      {
+        label: "Director",
+        href: "/admin/ai-sales/director",
+        icon: MessageSquare,
+      },
+      {
+        label: "Reports",
+        href: "/admin/ai-sales/reports",
+        icon: BarChart3,
+      },
+      {
+        label: "Market Intelligence",
+        href: "/admin/ai-sales/market-intelligence",
+        icon: TrendingUp,
+      },
+      {
+        label: "Settings",
+        href: "/admin/ai-sales/settings",
+        icon: Settings,
       },
     ],
   },

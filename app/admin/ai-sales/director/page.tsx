@@ -1,11 +1,7 @@
 "use client";
 
-import {
-  FormEvent,
-  KeyboardEvent,
-  useRef,
-  useState,
-} from "react";
+import { useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import {
   ArrowUp,
   Bot,
@@ -15,6 +11,10 @@ import {
   Lightbulb,
   Loader2,
   MessageSquareText,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
   Plus,
   Sparkles,
   Target,
@@ -23,6 +23,22 @@ import {
 } from "lucide-react";
 
 type ChatRole = "user" | "assistant";
+
+type SpeechRecognitionAlternativeLike = { transcript: string };
+type SpeechRecognitionResultLike = { 0: SpeechRecognitionAlternativeLike };
+type SpeechRecognitionEventLike = {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+};
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
 
 type ChatMessage = {
   id: string;
@@ -78,6 +94,10 @@ export default function AiSalesDirectorPage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(true);
+
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -157,6 +177,14 @@ export default function AiSalesDirectorPage() {
         },
       ]);
 
+      if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(reply);
+        utterance.lang = "en-US";
+        utterance.rate = 1;
+        window.speechSynthesis.speak(utterance);
+      }
+
       requestAnimationFrame(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
       });
@@ -185,9 +213,71 @@ export default function AiSalesDirectorPage() {
     }
   }
 
+  function startListening() {
+    if (typeof window === "undefined") return;
+
+    const SpeechRecognitionConstructor =
+      (window as Window & {
+        SpeechRecognition?: new () => SpeechRecognitionLike;
+        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+      }).SpeechRecognition ??
+      (window as Window & {
+        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+      }).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionConstructor) {
+      setError("Voice input is not supported in this browser. Please use Chrome or type your message.");
+      return;
+    }
+
+    setError("");
+    const recognition = new SpeechRecognitionConstructor();
+    recognition.lang = "en-US";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => {
+      const transcript = event.results[0]?.[0]?.transcript?.trim();
+      if (transcript) setInput((current) => current ? `${current} ${transcript}` : transcript);
+    };
+    recognition.onerror = (event) => {
+      setError(event.error === "not-allowed"
+        ? "Microphone permission was denied. Allow microphone access in your browser settings."
+        : "Voice input could not be completed. Please try again or type your message.");
+      setListening(false);
+    };
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setError("The microphone could not be started. Please try again.");
+    }
+  }
+
+  function stopListening() {
+    recognitionRef.current?.stop();
+    setListening(false);
+  }
+
+  function toggleReplySpeech() {
+    setSpeakReplies((current) => {
+      if (current && typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      return !current;
+    });
+  }
+
   function startNewConversation() {
     if (sending) return;
 
+    stopListening();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     setMessages([]);
     setInput("");
     setError("");
@@ -278,9 +368,21 @@ export default function AiSalesDirectorPage() {
               </p>
             </div>
           </div>
-          <span className="hidden rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 sm:inline-flex">
-            Super Admin workspace
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleReplySpeech}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${speakReplies ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-500"}`}
+              aria-pressed={speakReplies}
+              title={speakReplies ? "Turn off spoken replies" : "Turn on spoken replies"}
+            >
+              {speakReplies ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {speakReplies ? "Voice replies on" : "Voice replies off"}
+            </button>
+            <span className="hidden rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 sm:inline-flex">
+              Super Admin workspace
+            </span>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-7">
@@ -414,10 +516,22 @@ export default function AiSalesDirectorPage() {
                 disabled={sending}
               />
 
-              <div className="flex items-center justify-between px-2 pb-1">
-                <span className="text-[11px] text-slate-400">
-                  Enter to send · Shift + Enter for a new line
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1">
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-slate-400">
+                    Enter to send · Shift + Enter for a new line
+                  </span>
+                  <button
+                    type="button"
+                    onClick={listening ? stopListening : startListening}
+                    disabled={sending}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition ${listening ? "bg-rose-50 text-rose-700" : "text-slate-500 hover:bg-slate-100 hover:text-indigo-700"}`}
+                    aria-pressed={listening}
+                  >
+                    {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    {listening ? "Stop recording" : "Speak"}
+                  </button>
+                </div>
                 <button
                   type="submit"
                   disabled={!input.trim() || sending}

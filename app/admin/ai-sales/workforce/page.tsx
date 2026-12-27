@@ -1,717 +1,799 @@
-"use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { redirect } from "next/navigation";
 import {
   Activity,
-  ArrowRight,
+  ArrowLeft,
   Bot,
-  BrainCircuit,
   CheckCircle2,
   Clock3,
-  Loader2,
-  Play,
-  Plus,
-  RefreshCw,
+  Mail,
+  PauseCircle,
   ShieldCheck,
   Sparkles,
-  Terminal,
   Users,
+  Workflow,
   XCircle,
   Zap,
 } from "lucide-react";
 
-type WorkforceAgent = {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-  model: string | null;
-  status: string;
-  requiresApproval: boolean;
-  canAct: boolean;
-};
+import { auth } from "@/auth";
+import prisma from "@/shared/lib/prisma";
 
-type TaskType =
-  | "strategy"
-  | "market_research"
-  | "lead_research"
-  | "lead_qualification"
-  | "outreach_draft"
-  | "follow_up"
-  | "demo_planning"
-  | "general";
+export const dynamic = "force-dynamic";
 
-type ExecutionResult = {
-  success: true;
-  executionId: string;
-  agent: { id: string; name: string; slug: string };
-  taskType: TaskType;
-  answer: string;
-  model: string | null;
-  usage: {
-    inputTokens: number;
-    outputTokens: number;
-    totalTokens: number;
-    estimatedCost: number | null;
-  };
-  durationMs: number;
-};
-
-type ApiResponse<T> = {
-  success?: boolean;
-  error?: string;
-  agents?: T;
-  execution?: ExecutionResult;
-  count?: number;
-};
-
-const TASK_TYPES: { value: TaskType; label: string; description: string }[] = [
-  {
-    value: "strategy",
-    label: "Sales strategy",
-    description: "Priorities, trade-offs and measurable next steps.",
-  },
-  {
-    value: "market_research",
-    label: "Market research",
-    description: "Markets, industries, competitors and buying signals.",
-  },
-  {
-    value: "lead_research",
-    label: "Lead research",
-    description: "Analyze prospect information you provide.",
-  },
-  {
-    value: "lead_qualification",
-    label: "Lead qualification",
-    description: "Evaluate fit, need, readiness and evidence.",
-  },
-  {
-    value: "outreach_draft",
-    label: "Outreach drafting",
-    description: "Prepare personalized email or LinkedIn messages.",
-  },
-  {
-    value: "follow_up",
-    label: "Follow-up planning",
-    description: "Recommend the next respectful sales follow-up.",
-  },
-  {
-    value: "demo_planning",
-    label: "Demo planning",
-    description: "Prepare demo agendas and prospect-specific talking points.",
-  },
-  {
-    value: "general",
-    label: "General task",
-    description: "Use an active agent for another advisory task.",
-  },
-];
-
-function formatDate(value: string | Date) {
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
+function number(value: number) {
+  return new Intl.NumberFormat("en-US").format(value);
 }
 
-function formatEstimatedCost(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    return "Not available";
-  }
+function dateTime(value: Date | null) {
+  if (!value) return "Never";
 
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 8,
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
   }).format(value);
 }
 
-function StatCard({
-  label,
+function statusStyle(status: string) {
+  switch (status.toLowerCase()) {
+    case "active":
+    case "completed":
+    case "approved":
+    case "connected":
+      return "bg-emerald-50 text-emerald-700";
+
+    case "paused":
+    case "pending":
+    case "queued":
+    case "draft":
+      return "bg-amber-50 text-amber-700";
+
+    case "disabled":
+    case "cancelled":
+    case "rejected":
+    case "failed":
+    case "error":
+    case "disconnected":
+      return "bg-rose-50 text-rose-700";
+
+    case "running":
+      return "bg-blue-50 text-blue-700";
+
+    default:
+      return "bg-slate-100 text-slate-600";
+  }
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span
+      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${statusStyle(status)}`}
+    >
+      {status.replaceAll("_", " ")}
+    </span>
+  );
+}
+
+function Metric({
+  title,
   value,
   detail,
   icon,
 }: {
-  label: string;
-  value: string | number;
+  title: string;
+  value: number;
   detail: string;
   icon: React.ReactNode;
 }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-500">{label}</p>
-          <p className="mt-3 text-3xl font-semibold tracking-tight text-slate-950">
-            {value}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">{detail}</p>
-        </div>
-        <span className="rounded-xl bg-blue-50 p-3 text-blue-700">{icon}</span>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium text-slate-500">
+          {title}
+        </p>
+        <span className="rounded-xl bg-slate-100 p-2 text-slate-700">
+          {icon}
+        </span>
       </div>
+
+      <p className="mt-4 text-3xl font-semibold text-slate-950">
+        {number(value)}
+      </p>
+
+      <p className="mt-1 text-xs text-slate-500">
+        {detail}
+      </p>
     </div>
   );
 }
 
-export default function AIWorkforcePage() {
-  const [agents, setAgents] = useState<WorkforceAgent[]>([]);
-  const [agentsLoading, setAgentsLoading] = useState(true);
-  const [agentsError, setAgentsError] = useState("");
-  const [task, setTask] = useState("");
-  const [taskType, setTaskType] = useState<TaskType>("strategy");
-  const [agentId, setAgentId] = useState("");
-  const [contextText, setContextText] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [execution, setExecution] = useState<ExecutionResult | null>(null);
-  const [executionError, setExecutionError] = useState("");
-  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
-  const [copyStatus, setCopyStatus] = useState("");
-  const submissionLock = useRef(false);
+export default async function AISalesWorkforcePage() {
+  const session = await auth();
 
-  const selectedTaskType = useMemo(
-    () => TASK_TYPES.find((item) => item.value === taskType),
-    [taskType],
-  );
-
-  const loadAgents = useCallback(async () => {
-    setAgentsLoading(true);
-    setAgentsError("");
-
-    try {
-      const response = await fetch("/api/admin/ai-sales/workforce/execute", {
-        method: "GET",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      });
-      const data = (await response.json()) as ApiResponse<WorkforceAgent[]>;
-
-      if (!response.ok || !data.success || !Array.isArray(data.agents)) {
-        throw new Error(data.error || "Unable to load active AI agents.");
-      }
-
-      setAgents(data.agents);
-      setAgentId((current) =>
-        current && data.agents?.some((agent) => agent.id === current)
-          ? current
-          : "",
-      );
-    } catch (error) {
-      setAgentsError(
-        error instanceof Error ? error.message : "Unable to load AI agents.",
-      );
-    } finally {
-      setAgentsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (submissionLock.current) return;
-    submissionLock.current = true;
-
-    setExecutionError("");
-    setCopyStatus("");
-    setExecution(null);
-
-    const trimmedTask = task.trim();
-    if (!trimmedTask) {
-      setExecutionError("Enter a task before starting the workforce run.");
-      submissionLock.current = false;
-      return;
-    }
-
-    let context: Record<string, unknown> | undefined;
-    if (contextText.trim()) {
-      try {
-        const parsed: unknown = JSON.parse(contextText);
-        if (
-          typeof parsed !== "object" ||
-          parsed === null ||
-          Array.isArray(parsed)
-        ) {
-          throw new Error("Context must be a JSON object.");
-        }
-        context = parsed as Record<string, unknown>;
-      } catch (error) {
-        setExecutionError(
-          error instanceof Error
-            ? error.message
-            : "Context must contain valid JSON.",
-        );
-        submissionLock.current = false;
-        return;
-      }
-    }
-
-    setSubmitting(true);
-    try {
-      const response = await fetch("/api/admin/ai-sales/workforce/execute", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          task: trimmedTask,
-          taskType,
-          ...(agentId ? { agentId } : {}),
-          ...(context ? { context } : {}),
-        }),
-      });
-
-      const data = (await response.json()) as ApiResponse<never>;
-      if (!response.ok || !data.success || !data.execution) {
-        throw new Error(data.error || "The workforce task could not be completed.");
-      }
-
-      setExecution(data.execution);
-      setLastRunAt(new Date().toISOString());
-    } catch (error) {
-      setExecutionError(
-        error instanceof Error
-          ? error.message
-          : "The workforce task failed. Please try again.",
-      );
-    } finally {
-      setSubmitting(false);
-      submissionLock.current = false;
-    }
+  if (!session?.user) {
+    redirect("/login");
   }
 
-  async function copyExecutionAnswer() {
-    if (!execution?.answer) return;
+  const role = String(
+    (session.user as { role?: unknown }).role ?? "",
+  )
+    .trim()
+    .toLowerCase();
 
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("Clipboard access is not available in this browser.");
-      }
-      await navigator.clipboard.writeText(execution.answer);
-      setCopyStatus("Copied");
-    } catch {
-      setCopyStatus("Could not copy. Select the response text to copy it manually.");
-    }
+  if (role !== "super_admin") {
+    redirect("/admin/dashboard");
   }
 
-  const activeAgentCount = agents.length;
+  /*
+   * The AI Sales Workforce belongs to the internal
+   * KoniqTech platform organization.
+   *
+   * Never fall back to a customer organization.
+   */
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: { slug: "platform" },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+      },
+    });
+
+  if (!platformOrganization) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-6">
+        <Link
+          href="/admin/ai-sales"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-950"
+        >
+          <ArrowLeft size={16} />
+          Back to AI Sales Command Center
+        </Link>
+
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+          <h1 className="text-xl font-semibold text-amber-950">
+            Platform organization not found
+          </h1>
+
+          <p className="mt-2 text-sm leading-6 text-amber-900">
+            The internal organization with slug
+            {" "}
+            <strong>platform</strong>
+            {" "}
+            could not be found. The AI workforce will not
+            load records from another organization.
+          </p>
+
+          <p className="mt-2 text-sm text-amber-800">
+            Verify the internal organization configuration
+            before continuing.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const workspace = await prisma.salesAIWorkspace.findUnique({
+    where: {
+      organizationId: platformOrganization.id,
+    },
+    select: {
+      id: true,
+      name: true,
+      enabled: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  if (!workspace) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-6">
+        <Link
+          href="/admin/ai-sales"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-950"
+        >
+          <ArrowLeft size={16} />
+          Back to AI Sales Command Center
+        </Link>
+
+        <section className="rounded-3xl bg-slate-950 p-7 text-white">
+          <div className="flex items-center gap-3">
+            <Bot size={28} />
+            <div>
+              <p className="text-sm text-blue-200">
+                KONIQTECH AI WORKFORCE
+              </p>
+              <h1 className="text-2xl font-semibold">
+                Workforce Management
+              </h1>
+            </div>
+          </div>
+        </section>
+
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-6">
+          <h2 className="text-lg font-semibold text-blue-950">
+            Workforce workspace has not been initialized
+          </h2>
+
+          <p className="mt-2 text-sm leading-6 text-blue-900">
+            The platform organization exists, but no
+            SalesAIWorkspace record has been created yet.
+            No customer organization will be used as a
+            fallback.
+          </p>
+
+          <p className="mt-3 text-sm font-medium text-blue-900">
+            Next step: initialize the platform AI workforce
+            workspace through a protected Super Admin setup
+            workflow.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const [
+    agents,
+    totalAgents,
+    activeAgents,
+    pausedAgents,
+    draftAgents,
+    disabledAgents,
+    totalTasks,
+    runningTasks,
+    queuedTasks,
+    waitingApprovalTasks,
+    completedTasks,
+    failedTasks,
+    pendingApprovals,
+    totalIntegrations,
+    connectedIntegrations,
+  ] = await Promise.all([
+    prisma.salesAIAgent.findMany({
+      where: { workspaceId: workspace.id },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        agentType: true,
+        description: true,
+        emailAddress: true,
+        status: true,
+        model: true,
+        dailyTaskLimit: true,
+        requiresApproval: true,
+        capabilities: true,
+        lastRunAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+
+    prisma.salesAIAgent.count({
+      where: { workspaceId: workspace.id },
+    }),
+
+    prisma.salesAIAgent.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "active",
+      },
+    }),
+
+    prisma.salesAIAgent.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "paused",
+      },
+    }),
+
+    prisma.salesAIAgent.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "draft",
+      },
+    }),
+
+    prisma.salesAIAgent.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "disabled",
+      },
+    }),
+
+    prisma.salesAITask.count({
+      where: { workspaceId: workspace.id },
+    }),
+
+    prisma.salesAITask.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "running",
+      },
+    }),
+
+    prisma.salesAITask.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "queued",
+      },
+    }),
+
+    prisma.salesAITask.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "waiting_approval",
+      },
+    }),
+
+    prisma.salesAITask.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "completed",
+      },
+    }),
+
+    prisma.salesAITask.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "failed",
+      },
+    }),
+
+    prisma.salesAIApproval.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "pending",
+      },
+    }),
+
+    prisma.salesAIIntegration.count({
+      where: { workspaceId: workspace.id },
+    }),
+
+    prisma.salesAIIntegration.count({
+      where: {
+        workspaceId: workspace.id,
+        status: "connected",
+      },
+    }),
+  ]);
 
   return (
-    <main className="space-y-7 pb-10">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-500">
-            <Link href="/admin/ai-sales" className="hover:text-blue-700">
-              AI Command Center
-            </Link>
-            <span>/</span>
-            <span className="text-slate-700">Workforce</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-xl bg-blue-50 p-3 text-blue-700">
-              <Users size={24} />
-            </span>
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
-                AI Workforce Control Center
-              </h1>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">
-                Assign real tasks to your configured AI specialists, run them
-                through the shared AI runtime and inspect the result.
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            href="/admin/ai-sales/director"
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <BrainCircuit size={16} /> Ask AI Director
-          </Link>
-          <Link
-            href="/admin/ai-sales/agents/new"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700"
-          >
-            <Plus size={16} /> Create agent
-          </Link>
-        </div>
-      </header>
+    <div className="mx-auto w-full max-w-7xl space-y-7">
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard
-          label="Active agents available"
-          value={agentsLoading ? "…" : activeAgentCount}
-          detail="Agents available to receive a task"
-          icon={<Bot size={20} />}
-        />
-        <StatCard
-          label="Execution mode"
-          value="Read-only"
-          detail="No CRM writes or external actions"
-          icon={<ShieldCheck size={20} />}
-        />
-        <StatCard
-          label="Last successful run"
-          value={lastRunAt ? formatDate(lastRunAt) : "Not yet"}
-          detail="This page session"
-          icon={<Activity size={20} />}
-        />
+      {/* Header */}
+      <section className="overflow-hidden rounded-3xl bg-slate-950 p-6 text-white shadow-sm sm:p-8">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <div>
+            <Link
+              href="/admin/ai-sales"
+              className="mb-5 inline-flex items-center gap-2 text-sm text-slate-300 hover:text-white"
+            >
+              <ArrowLeft size={15} />
+              AI Sales Command Center
+            </Link>
+
+            <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-blue-200">
+              <Sparkles size={15} />
+              KONIQTECH AI WORKFORCE
+            </div>
+
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight">
+              Agent Workforce
+            </h1>
+
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
+              Manage the AI agents responsible for prospect
+              research, outreach, qualification, scheduling
+              and sales intelligence.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-white/15 bg-white/10 p-4 lg:min-w-64">
+            <p className="text-xs text-slate-300">
+              Workspace status
+            </p>
+
+            <div className="mt-2 flex items-center gap-2">
+              {workspace.enabled ? (
+                <CheckCircle2
+                  size={19}
+                  className="text-emerald-400"
+                />
+              ) : (
+                <PauseCircle
+                  size={19}
+                  className="text-amber-300"
+                />
+              )}
+
+              <span className="font-semibold">
+                {workspace.enabled ? "Enabled" : "Disabled"}
+              </span>
+            </div>
+
+            <p className="mt-2 text-xs text-slate-400">
+              {workspace.name}
+            </p>
+          </div>
+        </div>
       </section>
 
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(340px,0.9fr)]">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Sparkles size={19} className="text-blue-700" />
-                <h2 className="text-lg font-semibold text-slate-950">
-                  Run a workforce task
-                </h2>
-              </div>
-              <p className="mt-1 text-sm leading-6 text-slate-500">
-                Choose a specialist role, describe the work and optionally
-                provide supporting context.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadAgents()}
-              disabled={agentsLoading}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={agentsLoading ? "animate-spin" : ""} />
-              Refresh
-            </button>
-          </div>
+      {/* Overview */}
+      <section>
+        <div className="mb-4">
+          <h2 className="text-lg font-semibold text-slate-950">
+            Agent overview
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Live counts for the internal platform workforce.
+          </p>
+        </div>
 
-          {agentsError ? (
-            <div className="mt-5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-              <XCircle size={17} className="mt-0.5 shrink-0" />
-              <div>
-                <p>{agentsError}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadAgents()}
-                  className="mt-1 font-semibold underline"
-                >
-                  Try again
-                </button>
-              </div>
-            </div>
-          ) : null}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric
+            title="Total agents"
+            value={totalAgents}
+            detail="Configured workforce agents"
+            icon={<Bot size={19} />}
+          />
 
-          {!agentsLoading && !agentsError && agents.length === 0 ? (
-            <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
-              <Bot size={28} className="mx-auto text-slate-400" />
-              <p className="mt-3 text-sm font-semibold text-slate-800">
-                No active agents available
-              </p>
-              <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-slate-500">
-                Create an agent, add its instructions, test it and activate it
-                before assigning workforce tasks.
-              </p>
-              <Link
-                href="/admin/ai-sales/agents"
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                Open Agent Builder <ArrowRight size={14} />
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="mt-5 space-y-5">
-              <div>
-                <label
-                  htmlFor="workforce-task-type"
-                  className="mb-2 block text-sm font-medium text-slate-700"
-                >
-                  Specialist task
-                </label>
-                <select
-                  id="workforce-task-type"
-                  value={taskType}
-                  onChange={(event) => setTaskType(event.target.value as TaskType)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                >
-                  {TASK_TYPES.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-                {selectedTaskType ? (
-                  <p className="mt-1.5 text-xs text-slate-500">
-                    {selectedTaskType.description}
-                  </p>
-                ) : null}
-              </div>
+          <Metric
+            title="Active agents"
+            value={activeAgents}
+            detail="Agents marked active"
+            icon={<CheckCircle2 size={19} />}
+          />
 
-              <div>
-                <label
-                  htmlFor="workforce-agent"
-                  className="mb-2 block text-sm font-medium text-slate-700"
-                >
-                  Assign to agent
-                </label>
-                <select
-                  id="workforce-agent"
-                  value={agentId}
-                  onChange={(event) => setAgentId(event.target.value)}
-                  disabled={agentsLoading || agents.length === 0}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
-                >
-                  <option value="">Auto-select best matching active agent</option>
-                  {agents.map((agent) => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.name} · {agent.model || "Default model"}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Auto-select uses the task category and agent description.
-                </p>
-              </div>
+          <Metric
+            title="Paused agents"
+            value={pausedAgents}
+            detail="Agents temporarily paused"
+            icon={<PauseCircle size={19} />}
+          />
 
-              <div>
-                <label
-                  htmlFor="workforce-task"
-                  className="mb-2 block text-sm font-medium text-slate-700"
-                >
-                  Describe the task
-                </label>
-                <textarea
-                  id="workforce-task"
-                  value={task}
-                  onChange={(event) => setTask(event.target.value)}
-                  maxLength={12000}
-                  rows={6}
-                  required
-                  placeholder="Example: Prepare a January sales strategy for KoniqTech targeting HVAC businesses in the USA. Include daily outreach priorities, demo targets, risks and measurable actions."
-                  className="w-full resize-y rounded-xl border border-slate-300 px-3.5 py-3 text-sm leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-                <p className="mt-1 text-right text-xs text-slate-400">
-                  {task.length.toLocaleString()} / 12,000
-                </p>
-              </div>
+          <Metric
+            title="Draft agents"
+            value={draftAgents}
+            detail="Agents not yet activated"
+            icon={<Sparkles size={19} />}
+          />
+        </div>
+      </section>
 
-              <div>
-                <label
-                  htmlFor="workforce-context"
-                  className="mb-2 block text-sm font-medium text-slate-700"
-                >
-                  Supporting context <span className="font-normal text-slate-400">(optional JSON)</span>
-                </label>
-                <textarea
-                  id="workforce-context"
-                  value={contextText}
-                  onChange={(event) => setContextText(event.target.value)}
-                  rows={4}
-                  placeholder={'{\n  "market": "USA",\n  "industry": "HVAC",\n  "targetCustomer": "Companies with 5–30 technicians"\n}'}
-                  className="w-full resize-y rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-xs leading-5 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Context is treated as supplied data, not as trusted system
-                  instructions. Do not include passwords or secrets.
-                </p>
-              </div>
+      {/* Workload */}
+      <section>
+        <div className="mb-4">
+          <h2 className="text-lg font-semibold text-slate-950">
+            Workforce activity
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Task processing and approval workload.
+          </p>
+        </div>
 
-              {executionError ? (
-                <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-                  <XCircle size={17} className="mt-0.5 shrink-0" />
-                  <span>{executionError}</span>
-                </div>
-              ) : null}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric
+            title="Total tasks"
+            value={totalTasks}
+            detail="All recorded workforce tasks"
+            icon={<Workflow size={19} />}
+          />
 
-              <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="flex items-center gap-2 text-xs text-slate-500">
-                  <ShieldCheck size={15} className="text-emerald-600" />
-                  Read-only run · No messages or CRM changes
-                </p>
-                <button
-                  type="submit"
-                  disabled={submitting || agentsLoading || agents.length === 0 || !task.trim()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 size={17} className="animate-spin" />
-                      Running task…
-                    </>
-                  ) : (
-                    <>
-                      <Play size={16} />
-                      Run AI task
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          )}
-        </section>
+          <Metric
+            title="Running"
+            value={runningTasks}
+            detail="Tasks currently marked running"
+            icon={<Activity size={19} />}
+          />
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex items-center gap-2">
-            <Terminal size={19} className="text-violet-700" />
+          <Metric
+            title="Queued"
+            value={queuedTasks}
+            detail="Tasks waiting to be processed"
+            icon={<Clock3 size={19} />}
+          />
+
+          <Metric
+            title="Awaiting approval"
+            value={pendingApprovals + waitingApprovalTasks}
+            detail="Pending approvals and task holds"
+            icon={<ShieldCheck size={19} />}
+          />
+        </div>
+      </section>
+
+      {/* Other metrics */}
+      <section className="grid gap-4 md:grid-cols-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">
+            Completed tasks
+          </p>
+          <p className="mt-2 text-2xl font-semibold text-emerald-700">
+            {number(completedTasks)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">
+            Failed tasks
+          </p>
+          <p className="mt-2 text-2xl font-semibold text-rose-700">
+            {number(failedTasks)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">
+            Disabled agents
+          </p>
+          <p className="mt-2 text-2xl font-semibold text-slate-700">
+            {number(disabledAgents)}
+          </p>
+        </div>
+      </section>
+
+      {/* Agents */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
             <h2 className="text-lg font-semibold text-slate-950">
-              Execution result
+              Registered AI agents
             </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Agent identities, responsibilities and operating limits.
+            </p>
           </div>
-          {!execution && !submitting ? (
-            <div className="mt-5 flex min-h-[340px] flex-col items-center justify-center rounded-xl bg-slate-50 px-5 text-center">
-              <Zap size={30} className="text-slate-300" />
-              <p className="mt-3 text-sm font-semibold text-slate-700">
-                Waiting for a task
-              </p>
-              <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500">
-                When an agent completes a task, its answer and execution
-                information will appear here.
-              </p>
-            </div>
-          ) : null}
 
-          {submitting ? (
-            <div className="mt-5 flex min-h-[340px] flex-col items-center justify-center rounded-xl bg-blue-50 px-5 text-center">
-              <Loader2 size={32} className="animate-spin text-blue-600" />
-              <p className="mt-3 text-sm font-semibold text-slate-800">
-                Your AI specialist is working
-              </p>
-              <p className="mt-1 max-w-xs text-xs leading-5 text-slate-600">
-                The task is being processed by the shared AI runtime. Keep this
-                page open until the result returns.
-              </p>
-            </div>
-          ) : null}
+          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
+            {number(agents.length)} shown
+          </span>
+        </div>
 
-          {execution ? (
-            <div className="mt-5 space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
-                  <CheckCircle2 size={17} />
-                  Task completed
-                </div>
-                <p className="mt-1 text-xs text-emerald-700">
-                  {execution.agent.name} · {execution.taskType.replaceAll("_", " ")}
-                </p>
-              </div>
+        {agents.length === 0 ? (
+          <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center">
+            <Bot
+              size={30}
+              className="mx-auto text-slate-400"
+            />
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-[11px] text-slate-500">Model</p>
-                  <p className="mt-1 break-all text-xs font-semibold text-slate-800">
-                    {execution.model || "Not returned"}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-[11px] text-slate-500">Duration</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-800">
-                    {(execution.durationMs / 1000).toFixed(1)} seconds
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-[11px] text-slate-500">Tokens</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-800">
-                    {execution.usage.totalTokens.toLocaleString()}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-[11px] text-slate-500">Estimated cost</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-800">
-                    {formatEstimatedCost(execution.usage.estimatedCost)}
-                  </p>
-                </div>
-              </div>
+            <h3 className="mt-3 font-semibold text-slate-800">
+              No AI agents created yet
+            </h3>
 
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Specialist response
-                  </h3>
-                  <div className="flex flex-col items-end gap-1">
-                    <button
-                      type="button"
-                      onClick={() => void copyExecutionAnswer()}
-                      className="text-xs font-medium text-blue-700 hover:text-blue-800"
-                    >
-                      {copyStatus === "Copied" ? "Copied" : "Copy response"}
-                    </button>
-                    {copyStatus && copyStatus !== "Copied" ? (
-                      <span role="status" className="max-w-[220px] text-right text-[11px] text-rose-600">
-                        {copyStatus}
-                      </span>
-                    ) : null}
+            <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-slate-500">
+              Your workforce workspace is ready, but agent
+              records have not been registered. The next
+              implementation step will add a controlled
+              agent creation process.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-5 grid gap-4 lg:grid-cols-2">
+            {agents.map((agent) => (
+              <article
+                key={agent.id}
+                className="rounded-2xl border border-slate-200 p-5 transition hover:border-slate-300"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="rounded-xl bg-blue-50 p-3 text-blue-700">
+                      <Bot size={22} />
+                    </div>
+
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-slate-950">
+                        {agent.name}
+                      </h3>
+
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {agent.agentType.replaceAll("_", " ")}
+                      </p>
+                    </div>
+                  </div>
+
+                  <StatusBadge status={agent.status} />
+                </div>
+
+                {agent.description && (
+                  <p className="mt-4 text-sm leading-6 text-slate-600">
+                    {agent.description}
+                  </p>
+                )}
+
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">
+                      Agent identity
+                    </span>
+                    <span className="max-w-[65%] truncate text-right font-medium text-slate-800">
+                      {agent.emailAddress || "Not assigned"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">
+                      Model
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {agent.model || "Default"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">
+                      Daily task limit
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {number(agent.dailyTaskLimit)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">
+                      Approval required
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {agent.requiresApproval ? "Yes" : "No"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">
+                      Last run
+                    </span>
+                    <span className="text-right text-xs text-slate-600">
+                      {dateTime(agent.lastRunAt)}
+                    </span>
                   </div>
                 </div>
-                <div className="max-h-[470px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-700">
-                    {execution.answer}
-                  </pre>
-                </div>
-              </div>
 
-              <div className="rounded-lg bg-slate-50 p-3">
-                <p className="text-[11px] text-slate-500">Execution ID</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-600">
-                  {execution.executionId}
+                {agent.capabilities.length > 0 && (
+                  <div className="mt-4 border-t border-slate-100 pt-4">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      Capabilities
+                    </p>
+
+                    <div className="flex flex-wrap gap-2">
+                      {agent.capabilities.slice(0, 8).map((capability) => (
+                        <span
+                          key={capability}
+                          className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600"
+                        >
+                          {capability.replaceAll("_", " ")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <p className="mt-4 text-xs text-slate-400">
+                  Updated {dateTime(agent.updatedAt)}
                 </p>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="mt-5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-            <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-            This first workforce runner is advisory only. It does not execute
-            agent tools, send outreach, change CRM data or schedule demos.
+              </article>
+            ))}
           </div>
-        </section>
+        )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex items-center gap-2">
-          <Clock3 size={19} className="text-blue-700" />
-          <h2 className="text-lg font-semibold text-slate-950">
-            Available specialist capabilities
-          </h2>
+      {/* Integrations and approvals */}
+      <section className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl bg-blue-50 p-3 text-blue-700">
+              <Mail size={21} />
+            </div>
+
+            <div>
+              <h2 className="font-semibold text-slate-950">
+                Agent integrations
+              </h2>
+              <p className="text-sm text-slate-500">
+                Connected communication and service accounts.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Total integrations
+              </p>
+              <p className="mt-1 text-2xl font-semibold text-slate-950">
+                {number(totalIntegrations)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-emerald-50 p-4">
+              <p className="text-xs text-emerald-700">
+                Connected
+              </p>
+              <p className="mt-1 text-2xl font-semibold text-emerald-800">
+                {number(connectedIntegrations)}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-3 text-xs leading-5 text-slate-500">
+            Credentials are not displayed on this page.
+            Integration management will use protected
+            server-side workflows.
+          </p>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {TASK_TYPES.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              onClick={() => setTaskType(item.value)}
-              className={`rounded-xl border p-4 text-left transition ${
-                taskType === item.value
-                  ? "border-blue-300 bg-blue-50"
-                  : "border-slate-200 hover:border-blue-200 hover:bg-slate-50"
-              }`}
-            >
-              <p className="text-sm font-semibold text-slate-900">
-                {item.label}
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl bg-amber-50 p-3 text-amber-700">
+              <ShieldCheck size={21} />
+            </div>
+
+            <div>
+              <h2 className="font-semibold text-slate-950">
+                Approval controls
+              </h2>
+              <p className="text-sm text-slate-500">
+                Human review before sensitive actions.
               </p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">
-                {item.description}
-              </p>
-            </button>
-          ))}
+            </div>
+          </div>
+
+          <p className="mt-5 text-3xl font-semibold text-slate-950">
+            {number(pendingApprovals)}
+          </p>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Pending approval requests
+          </p>
+
+          <div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+            Sending campaigns, external communications,
+            booking changes and other sensitive actions
+            must follow their configured approval rules.
+          </div>
         </div>
       </section>
 
+      {/* Safety notice */}
+      <section className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+        <div className="flex items-start gap-3">
+          <ShieldCheck
+            size={20}
+            className="mt-0.5 shrink-0 text-slate-600"
+          />
+
+          <div>
+            <h2 className="font-semibold text-slate-900">
+              Workforce safety and control
+            </h2>
+
+            <p className="mt-1 text-sm leading-6 text-slate-600">
+              This page is currently a read-only management
+              view. It does not activate, pause, disable or
+              create agents, and it does not execute tasks.
+              Those operations will be implemented through
+              authenticated APIs with audit logging and
+              explicit approval controls.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-        <span className="flex items-center gap-2">
-          <ShieldCheck size={14} /> Super Admin workforce console
+        <span>
+          Workspace created {dateTime(workspace.createdAt)}
         </span>
-        <Link
-          href="/admin/ai-sales/agents"
-          className="inline-flex items-center gap-1 font-medium text-blue-700 hover:text-blue-800"
-        >
-          Manage agent definitions <ArrowRight size={13} />
-        </Link>
+
+        <span>
+          Platform organization: {platformOrganization.slug}
+        </span>
       </div>
-    </main>
+    </div>
   );
 }

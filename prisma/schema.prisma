@@ -262,6 +262,8 @@ model Organization {
   AiLeadSearch    AiLeadSearch[]
   AiLeadCandidate AiLeadCandidate[]
   PartnerLead     PartnerLead[]
+
+  salesAiWorkspaces SalesAIWorkspace[]
 }
 
 model User {
@@ -509,6 +511,12 @@ model User {
   opportunities Opportunity[] @relation("OpportunityOwner")
 
   aiConversations AiConversation[] @relation("AiUserConversations")
+
+  salesAiWorkspaceCreations SalesAIWorkspace[]    @relation("SalesAIWorkspaceCreator")
+  salesAiConversations      SalesAIConversation[] @relation("SalesAIConversationOwner")
+  salesAiApprovalRequests   SalesAIApproval[]     @relation("SalesAIApprovalRequester")
+  salesAiApprovalDecisions  SalesAIApproval[]     @relation("SalesAIApprovalDecider")
+  salesAiAuditEvents        SalesAIAuditLog[]     @relation("SalesAIAuditActor")
 
   aiAgentCreations AiAgent[] @relation("AiAgentCreator")
 
@@ -7235,4 +7243,271 @@ model PartnerMeetingPresenterHistory {
   @@index([meetingId])
   @@index([presenterUserId])
   @@index([createdAt])
+}
+
+// =============================================================
+// KONIQTECH AI SALES WORKFORCE - NEW FOUNDATION
+// Separate from the existing general-purpose AI and partner AI models.
+// The workspace is platform-owned and linked to the KoniqTech platform
+// organization. Only Super Admin APIs should manage these records.
+// =============================================================
+
+enum SalesAIAgentStatus {
+  draft
+  active
+  paused
+  disabled
+  error
+}
+
+enum SalesAIMessageRole {
+  system
+  user
+  assistant
+  agent
+  tool
+}
+
+enum SalesAITaskStatus {
+  queued
+  running
+  waiting_approval
+  completed
+  failed
+  cancelled
+}
+
+enum SalesAIApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+  cancelled
+}
+
+model SalesAIWorkspace {
+  id             String   @id @default(uuid())
+  organizationId String   @unique
+  name           String   @default("KoniqTech AI Sales Workforce")
+  enabled        Boolean  @default(false)
+  settings       Json?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy     User?                 @relation("SalesAIWorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  agents        SalesAIAgent[]
+  integrations  SalesAIIntegration[]
+  campaigns     SalesAICampaign[]
+  conversations SalesAIConversation[]
+  tasks         SalesAITask[]
+  approvals     SalesAIApproval[]
+  auditLogs     SalesAIAuditLog[]
+
+  @@index([enabled])
+}
+
+model SalesAIAgent {
+  id               String             @id @default(uuid())
+  workspaceId      String
+  name             String
+  slug             String
+  agentType        String
+  description      String?            @db.Text
+  emailAddress     String?
+  status           SalesAIAgentStatus @default(draft)
+  instructions     String             @db.Text
+  model            String?
+  temperature      Float?
+  maxTokens        Int?
+  dailyTaskLimit   Int                @default(100)
+  requiresApproval Boolean            @default(true)
+  capabilities     String[]           @default([])
+  configuration    Json?
+  lastRunAt        DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  workspace     SalesAIWorkspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks         SalesAITask[]
+  conversations SalesAIConversation[]
+  integrations  SalesAIIntegration[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status])
+  @@index([workspaceId, agentType])
+  @@index([emailAddress])
+}
+
+model SalesAIIntegration {
+  id                    String    @id @default(uuid())
+  workspaceId           String
+  agentId               String?
+  provider              String
+  integrationType       String
+  accountEmail          String?
+  accountName           String?
+  providerAccountId     String?
+  accessTokenEncrypted  String?   @db.Text
+  refreshTokenEncrypted String?   @db.Text
+  secretEncrypted       String?   @db.Text
+  tokenExpiresAt        DateTime?
+  scopes                String[]  @default([])
+  status                String    @default("disconnected")
+  metadata              Json?
+  connectedAt           DateTime?
+  lastCheckedAt         DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  workspace SalesAIWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent     SalesAIAgent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, integrationType])
+  @@index([workspaceId, status])
+  @@index([agentId])
+}
+
+model SalesAICampaign {
+  id                     String    @id @default(uuid())
+  workspaceId            String
+  name                   String
+  description            String?   @db.Text
+  status                 String    @default("draft")
+  countries              String[]  @default([])
+  industries             String[]  @default([])
+  channels               String[]  @default(["email"])
+  dailyProspectTarget    Int       @default(100)
+  qualificationThreshold Int       @default(70)
+  settings               Json?
+  startedAt              DateTime?
+  pausedAt               DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  workspace SalesAIWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks     SalesAITask[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, createdAt])
+}
+
+model SalesAIConversation {
+  id          String   @id @default(uuid())
+  workspaceId String
+  ownerUserId String
+  agentId     String?
+  title       String?
+  status      String   @default("active")
+  channel     String   @default("text")
+  context     Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace SalesAIWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner     User             @relation("SalesAIConversationOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  agent     SalesAIAgent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  messages  SalesAIMessage[]
+
+  @@index([workspaceId, createdAt])
+  @@index([ownerUserId, updatedAt])
+  @@index([agentId])
+}
+
+model SalesAIMessage {
+  id             String             @id @default(uuid())
+  conversationId String
+  role           SalesAIMessageRole
+  content        String             @db.Text
+  agentId        String?
+  model          String?
+  inputTokens    Int?
+  outputTokens   Int?
+  metadata       Json?
+  createdAt      DateTime           @default(now())
+
+  conversation SalesAIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model SalesAITask {
+  id           String            @id @default(uuid())
+  workspaceId  String
+  agentId      String?
+  campaignId   String?
+  taskType     String
+  title        String
+  instructions String?           @db.Text
+  status       SalesAITaskStatus @default(queued)
+  priority     Int               @default(5)
+  input        Json?
+  output       Json?
+  error        String?           @db.Text
+  scheduledAt  DateTime?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  workspace SalesAIWorkspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent     SalesAIAgent?     @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  campaign  SalesAICampaign?  @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  approvals SalesAIApproval[]
+
+  @@index([workspaceId, status, priority])
+  @@index([agentId, status])
+  @@index([campaignId])
+  @@index([scheduledAt])
+}
+
+model SalesAIApproval {
+  id            String                @id @default(uuid())
+  workspaceId   String
+  taskId        String?
+  requestedById String
+  decidedById   String?
+  actionType    String
+  description   String                @db.Text
+  payload       Json?
+  status        SalesAIApprovalStatus @default(pending)
+  decisionNote  String?               @db.Text
+  expiresAt     DateTime?
+  decidedAt     DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  workspace   SalesAIWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  task        SalesAITask?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  requestedBy User             @relation("SalesAIApprovalRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy   User?            @relation("SalesAIApprovalDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, createdAt])
+  @@index([requestedById])
+  @@index([decidedById])
+  @@index([taskId])
+}
+
+model SalesAIAuditLog {
+  id           String   @id @default(uuid())
+  workspaceId  String
+  actorUserId  String?
+  actorType    String   @default("system")
+  agentId      String?
+  action       String
+  resourceType String?
+  resourceId   String?
+  details      Json?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  workspace SalesAIWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor     User?            @relation("SalesAIAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([action, createdAt])
+  @@index([resourceType, resourceId])
 }

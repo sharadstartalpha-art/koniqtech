@@ -44,24 +44,35 @@ async function getAdminContext(): Promise<
 
   if (!session?.user) {
     return {
-      response: jsonError("Authentication required.", 401, "UNAUTHORIZED"),
+      response: jsonError(
+        "Authentication required.",
+        401,
+        "UNAUTHORIZED",
+      ),
     };
   }
 
-  const user = session.user as typeof session.user & {
+  const sessionUser = session.user as typeof session.user & {
     id?: string;
-    orgId?: string;
     role?: string;
-    accountType?: string;
-    status?: string;
   };
 
-  const userId = user.id;
-  const organizationId = user.orgId;
+  const userId = sessionUser.id;
 
+  if (!userId) {
+    return {
+      response: jsonError(
+        "User session is invalid.",
+        401,
+        "INVALID_SESSION",
+      ),
+    };
+  }
+
+  // Verify the Super Admin role from the session first.
   if (
-    String(user.role ?? "").toLowerCase() !== "super_admin" ||
-    String(user.accountType ?? "").toLowerCase() !== "internal"
+    String(sessionUser.role ?? "").trim().toLowerCase() !==
+    "super_admin"
   ) {
     return {
       response: jsonError(
@@ -72,28 +83,70 @@ async function getAdminContext(): Promise<
     };
   }
 
-  if (String(user.status ?? "").toLowerCase() !== "active") {
+  // Always resolve the official platform organization.
+  // Do not rely on the session organization ID.
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: {
+        slug: "platform",
+      },
+      select: {
+        id: true,
+      },
+    });
+
+  if (!platformOrganization) {
     return {
       response: jsonError(
-        "Your account is not active.",
+        "Platform organization could not be found.",
         403,
-        "ACCOUNT_INACTIVE",
+        "PLATFORM_NOT_FOUND",
       ),
     };
   }
 
-  if (!userId || !organizationId) {
+  // Verify the actual database user.
+  const user = await prisma.user.findUnique({
+    where: {
+      id: userId,
+    },
+    select: {
+      id: true,
+      orgId: true,
+      role: true,
+      status: true,
+    },
+  });
+
+  if (!user) {
     return {
       response: jsonError(
-        "Your user or organization context is missing.",
+        "Super Admin account could not be verified.",
         403,
-        "CONTEXT_REQUIRED",
+        "USER_NOT_FOUND",
+      ),
+    };
+  }
+
+  if (
+    String(user.role).trim().toLowerCase() !== "super_admin" ||
+    user.status !== "active" ||
+    user.orgId !== platformOrganization.id
+  ) {
+    return {
+      response: jsonError(
+        "Active platform Super Admin access is required.",
+        403,
+        "PLATFORM_ACCESS_DENIED",
       ),
     };
   }
 
   return {
-    admin: { userId, organizationId },
+    admin: {
+      userId: user.id,
+      organizationId: platformOrganization.id,
+    },
   };
 }
 

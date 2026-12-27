@@ -577,10 +577,11 @@ export default async function AISalesWorkforcePage() {
         ) : (
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             {agents.map((agent) => (
-              <article
-                key={agent.id}
-                className="rounded-2xl border border-slate-200 p-5 transition hover:border-slate-300"
-              >
+             <Link
+  key={agent.id}
+  href={`/admin/ai-sales/workforce/${agent.id}`}
+  className="block rounded-2xl border border-slate-200 p-5 transition-all hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="rounded-xl bg-blue-50 p-3 text-blue-700">
@@ -676,7 +677,7 @@ export default async function AISalesWorkforcePage() {
                 <p className="mt-4 text-xs text-slate-400">
                   Updated {dateTime(agent.updatedAt)}
                 </p>
-              </article>
+              </Link>
             ))}
           </div>
         )}

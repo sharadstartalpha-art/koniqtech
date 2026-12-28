@@ -1,37 +1,111 @@
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/shared/lib/prisma";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 type RouteContext = {
-  params: Promise<{
-    id: string;
-  }>;
+  params: Promise<{ id: string }>;
 };
 
 type SessionUser = {
-  id?: string;
-  orgId?: string;
-  role?: string;
-  status?: string;
-  accountType?: string;
+  id?: string | null;
+  role?: string | null;
 };
 
 function jsonError(
-  message: string,
+  error: string,
   status: number,
   extra?: Record<string, unknown>,
 ) {
   return NextResponse.json(
-    { success: false, error: message, ...extra },
+    { success: false, error, ...extra },
     { status },
   );
 }
 
-function normalize(value: unknown): string {
-  return typeof value === "string"
-    ? value.trim().toLowerCase()
-    : "";
+async function authorizeSuperAdmin() {
+  const session = await auth();
+  const sessionUser = session?.user as
+    | SessionUser
+    | undefined;
+
+  const userId =
+    typeof sessionUser?.id === "string"
+      ? sessionUser.id.trim()
+      : "";
+
+  if (!userId) {
+    return {
+      user: null,
+      response: jsonError("Authentication required.", 401),
+    };
+  }
+
+  if (
+    String(sessionUser?.role ?? "").trim().toLowerCase() !==
+    "super_admin"
+  ) {
+    return {
+      user: null,
+      response: jsonError(
+        "Only the Super Admin can approve AI actions.",
+        403,
+      ),
+    };
+  }
+
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: { slug: "platform" },
+      select: { id: true },
+    });
+
+  if (!platformOrganization) {
+    return {
+      user: null,
+      response: jsonError(
+        "Platform organization could not be found.",
+        403,
+      ),
+    };
+  }
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      orgId: true,
+      role: true,
+      status: true,
+    },
+  });
+
+  if (
+    !dbUser ||
+    String(dbUser.role).trim().toLowerCase() !==
+      "super_admin" ||
+    dbUser.status !== "active" ||
+    dbUser.orgId !== platformOrganization.id
+  ) {
+    return {
+      user: null,
+      response: jsonError(
+        "Active platform Super Admin access is required.",
+        403,
+      ),
+    };
+  }
+
+  return {
+    user: {
+      id: dbUser.id,
+      organizationId: platformOrganization.id,
+    },
+    response: null,
+  };
 }
 
 function getPayloadAgentId(payload: unknown): string | null {
@@ -47,8 +121,7 @@ function getPayloadAgentId(payload: unknown): string | null {
 
   if (
     typeof data.agentId === "string" &&
-    data.agentId.trim() &&
-    data.agentId.trim().length <= 191
+    data.agentId.trim()
   ) {
     return data.agentId.trim();
   }
@@ -58,105 +131,31 @@ function getPayloadAgentId(payload: unknown): string | null {
     typeof data.agent === "object" &&
     !Array.isArray(data.agent)
   ) {
-    const agentData = data.agent as Record<string, unknown>;
+    const agent = data.agent as Record<string, unknown>;
 
     if (
-      typeof agentData.id === "string" &&
-      agentData.id.trim() &&
-      agentData.id.trim().length <= 191
+      typeof agent.id === "string" &&
+      agent.id.trim()
     ) {
-      return agentData.id.trim();
+      return agent.id.trim();
     }
   }
 
   return null;
 }
 
-async function authorizeAdmin() {
-  const session = await auth();
-  const user = session?.user as SessionUser | undefined;
-
-  if (!user?.id || !user.id.trim()) {
-    return {
-      user: null,
-      response: jsonError("Authentication is required.", 401),
-    };
-  }
-
-  if (normalize(user.accountType) !== "internal") {
-    return {
-      user: null,
-      response: jsonError(
-        "This account cannot approve AI actions.",
-        403,
-      ),
-    };
-  }
-
-  if (normalize(user.status) !== "active") {
-    return {
-      user: null,
-      response: jsonError(
-        "Your user account is not active.",
-        403,
-      ),
-    };
-  }
-
-  if (normalize(user.role) !== "super_admin") {
-    return {
-      user: null,
-      response: jsonError(
-        "Only the Super Admin can approve AI actions.",
-        403,
-      ),
-    };
-  }
-
-  const orgId =
-    typeof user.orgId === "string" ? user.orgId.trim() : "";
-
-  if (!orgId) {
-    return {
-      user: null,
-      response: jsonError(
-        "An organization account is required.",
-        403,
-      ),
-    };
-  }
-
-  return {
-    user: {
-      id: user.id.trim(),
-      orgId,
-    },
-    response: null,
-  };
-}
-
-/**
- * POST /api/admin/ai-sales/approvals/[id]/approve
- *
- * Records approval for a pending AI action.
- *
- * IMPORTANT:
- * Approval does not execute the requested action.
- * Execution belongs to a separate policy-controlled workflow.
- */
 export async function POST(
-  _request: NextRequest,
+  _request: Request,
   context: RouteContext,
 ) {
   try {
-    const { user, response } = await authorizeAdmin();
+    const authorization = await authorizeSuperAdmin();
 
-    if (response || !user) {
-      return response;
+    if (authorization.response || !authorization.user) {
+      return authorization.response;
     }
 
     const { id: rawApprovalId } = await context.params;
-
     const approvalId =
       typeof rawApprovalId === "string"
         ? rawApprovalId.trim()
@@ -169,14 +168,29 @@ export async function POST(
       );
     }
 
-    const orgId = user.orgId;
+    const workspace =
+      await prisma.salesAIWorkspace.findUnique({
+        where: {
+          organizationId:
+            authorization.user.organizationId,
+        },
+        select: { id: true },
+      });
 
-    const approval = await prisma.aiApproval.findFirst({
-      where: {
-        id: approvalId,
-        orgId,
-      },
-    });
+    if (!workspace) {
+      return jsonError(
+        "AI Sales Workforce workspace was not found.",
+        404,
+      );
+    }
+
+    const approval =
+      await prisma.salesAIApproval.findFirst({
+        where: {
+          id: approvalId,
+          workspaceId: workspace.id,
+        },
+      });
 
     if (!approval) {
       return jsonError(
@@ -199,35 +213,37 @@ export async function POST(
       approval.expiresAt &&
       approval.expiresAt.getTime() <= now.getTime()
     ) {
-      const expired = await prisma.aiApproval.updateMany({
-        where: {
-          id: approval.id,
-          orgId,
-          status: "pending",
-          expiresAt: { lte: now },
-        },
-        data: {
-          status: "expired",
-        },
+      await prisma.$transaction(async (tx) => {
+        const expired =
+          await tx.salesAIApproval.updateMany({
+            where: {
+              id: approval.id,
+              workspaceId: workspace.id,
+              status: "pending",
+              expiresAt: { lte: now },
+            },
+            data: {
+              status: "expired",
+            },
+          });
+
+        if (expired.count === 1) {
+          await tx.salesAIAuditLog.create({
+            data: {
+              workspaceId: workspace.id,
+              actorUserId: authorization.user!.id,
+              actorType: "super_admin",
+              action: "approval.expired",
+              resourceType: "SalesAIApproval",
+              resourceId: approval.id,
+              details: {
+                actionType: approval.actionType,
+                reason: "Approval expired before decision.",
+              },
+            },
+          });
+        }
       });
-
-      if (expired.count !== 1) {
-        const latest = await prisma.aiApproval.findFirst({
-          where: {
-            id: approval.id,
-            orgId,
-          },
-          select: {
-            status: true,
-          },
-        });
-
-        return jsonError(
-          "This approval request changed while being processed.",
-          409,
-          { status: latest?.status ?? "unknown" },
-        );
-      }
 
       return jsonError(
         "This approval request has expired.",
@@ -241,41 +257,32 @@ export async function POST(
     let agent: {
       id: string;
       name: string;
+      status: string;
     } | null = null;
 
     if (agentId) {
-      const foundAgent = await prisma.aiAgent.findFirst({
-        where: {
-          id: agentId,
-          orgId,
-        },
-        select: {
-          id: true,
-          name: true,
-          status: true,
-          canAct: true,
-          requiresApproval: true,
-        },
-      });
+      const foundAgent =
+        await prisma.salesAIAgent.findFirst({
+          where: {
+            id: agentId,
+            workspaceId: workspace.id,
+          },
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            requiresApproval: true,
+          },
+        });
 
       if (!foundAgent) {
         return jsonError(
-          "The associated AI agent could not be found in this organization.",
+          "The associated AI agent could not be found.",
           409,
         );
       }
 
-      if (foundAgent.status !== "active") {
-        return jsonError(
-          "The associated AI agent is not active.",
-          409,
-        );
-      }
-
-      if (
-        !foundAgent.canAct ||
-        !foundAgent.requiresApproval
-      ) {
+      if (!foundAgent.requiresApproval) {
         return jsonError(
           "The associated agent is not configured for approval-controlled actions.",
           409,
@@ -285,42 +292,45 @@ export async function POST(
       agent = {
         id: foundAgent.id,
         name: foundAgent.name,
+        status: foundAgent.status,
       };
     }
 
-    // Atomically approve the pending request and record the audit event.
     const result = await prisma.$transaction(async (tx) => {
-      const updated = await tx.aiApproval.updateMany({
-        where: {
-          id: approval.id,
-          orgId,
-          status: "pending",
-          OR: [
-            { expiresAt: null },
-            { expiresAt: { gt: now } },
-          ],
-        },
-        data: {
-          status: "approved",
-          approvedAt: now,
-        },
-      });
+      const updated =
+        await tx.salesAIApproval.updateMany({
+          where: {
+            id: approval.id,
+            workspaceId: workspace.id,
+            status: "pending",
+            OR: [
+              { expiresAt: null },
+              { expiresAt: { gt: now } },
+            ],
+          },
+          data: {
+            status: "approved",
+            decidedById: authorization.user!.id,
+            decidedAt: now,
+            decisionNote: "Approved by Super Admin.",
+          },
+        });
 
-      // Prevent duplicate approval under concurrent requests.
+      // Prevent concurrent duplicate approval.
       if (updated.count !== 1) {
         return null;
       }
 
-      await tx.auditLog.create({
+      await tx.salesAIAuditLog.create({
         data: {
-          orgId,
-          userId: user.id,
-          action: "AI_APPROVAL_APPROVED",
-          entity: "AiApproval",
-          entityId: approval.id,
-          metadata: {
-            agentId,
-            agentName: agent?.name ?? null,
+          workspaceId: workspace.id,
+          actorUserId: authorization.user!.id,
+          actorType: "super_admin",
+          agentId,
+          action: "approval.approved",
+          resourceType: "SalesAIApproval",
+          resourceId: approval.id,
+          details: {
             actionType: approval.actionType,
             description: approval.description,
             approvedAt: now.toISOString(),
@@ -332,22 +342,21 @@ export async function POST(
       return {
         id: approval.id,
         status: "approved",
-        approvedAt: now,
+        decidedAt: now,
         actionType: approval.actionType,
         description: approval.description,
       };
     });
 
     if (!result) {
-      const latest = await prisma.aiApproval.findFirst({
-        where: {
-          id: approval.id,
-          orgId,
-        },
-        select: {
-          status: true,
-        },
-      });
+      const latest =
+        await prisma.salesAIApproval.findFirst({
+          where: {
+            id: approval.id,
+            workspaceId: workspace.id,
+          },
+          select: { status: true },
+        });
 
       return jsonError(
         "This approval was changed by another request or is no longer eligible for approval.",
@@ -365,12 +374,12 @@ export async function POST(
       execution: {
         executed: false,
         message:
-          "Execution must be performed by a separate policy-enforced workflow.",
+          "Execution requires a separate policy-controlled workflow.",
       },
     });
   } catch (error) {
     console.error(
-      "POST /api/admin/ai-sales/approvals/[id]/approve error:",
+      "[AI_SALES_APPROVAL_APPROVE]",
       error,
     );
 

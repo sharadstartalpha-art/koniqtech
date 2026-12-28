@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -18,56 +18,73 @@ import {
   XCircle,
 } from "lucide-react";
 
-type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+type ApprovalStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "cancelled";
 
 type Approval = {
   id: string;
-  orgId: string;
-  locationId: string | null;
-  conversationId: string | null;
-  userId: string;
+  taskId: string | null;
+  requestedById: string;
+  decidedById: string | null;
   actionType: string;
   description: string;
   payload: unknown;
   status: ApprovalStatus;
-  agentId: string | null;
-  agent?: {
+  decisionNote: string | null;
+  expiresAt: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  requestedBy?: {
     id: string;
-    name: string;
-    slug: string;
+    name: string | null;
+    email: string;
+  } | null;
+  decidedBy?: {
+    id: string;
+    name: string | null;
+    email: string;
+  } | null;
+  task?: {
+    id: string;
+    title: string;
+    taskType: string;
     status: string;
   } | null;
-  approvedAt: string | null;
-  rejectedAt: string | null;
-  expiresAt: string | null;
-  createdAt: string;
 };
 
-type ApprovalCounts = {
-  all: number;
+type ApprovalSummary = {
   pending: number;
   approved: number;
   rejected: number;
   expired: number;
+  cancelled: number;
 };
 
-const EMPTY_COUNTS: ApprovalCounts = {
-  all: 0,
+const EMPTY_SUMMARY: ApprovalSummary = {
   pending: 0,
   approved: 0,
   rejected: 0,
   expired: 0,
+  cancelled: 0,
 };
 
 const STATUS_OPTIONS = [
-  { value: "all", label: "All approvals" },
   { value: "pending", label: "Pending" },
+  { value: "all", label: "All approvals" },
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Rejected" },
   { value: "expired", label: "Expired" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
-function formatDate(value: string | null) {
+const PAGE_SIZE = 10;
+
+function formatDate(value: string | null | undefined) {
   if (!value) return "—";
 
   const date = new Date(value);
@@ -90,6 +107,8 @@ function statusClasses(status: string) {
       return "bg-rose-50 text-rose-700 ring-rose-600/20";
     case "expired":
       return "bg-slate-100 text-slate-600 ring-slate-500/20";
+    case "cancelled":
+      return "bg-orange-50 text-orange-700 ring-orange-600/20";
     default:
       return "bg-slate-100 text-slate-600 ring-slate-500/20";
   }
@@ -105,6 +124,19 @@ function prettyJson(value: unknown) {
   } catch {
     return String(value);
   }
+}
+
+function displayUser(
+  user:
+    | {
+        name: string | null;
+        email: string;
+      }
+    | null
+    | undefined,
+) {
+  if (!user) return "Not available";
+  return user.name?.trim() || user.email || "Unknown user";
 }
 
 function MetricCard({
@@ -137,17 +169,13 @@ export default function AIApprovalsPage() {
   const [page, setPage] = useState(1);
 
   const [approvals, setApprovals] = useState<Approval[]>([]);
-  const [counts, setCounts] = useState<ApprovalCounts>(EMPTY_COUNTS);
-
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
+  const [summary, setSummary] =
+    useState<ApprovalSummary>(EMPTY_SUMMARY);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
   const [selected, setSelected] = useState<Approval | null>(null);
 
   const loadApprovals = useCallback(
@@ -163,64 +191,80 @@ export default function AIApprovalsPage() {
       try {
         const params = new URLSearchParams({
           status,
-          page: String(page),
-          limit: "20",
+          limit: "100",
         });
 
         const response = await fetch(
-          `/api/admin/ai-sales/approvals?${params}`,
+          `/api/admin/ai-sales/approvals?${params.toString()}`,
           {
             method: "GET",
             cache: "no-store",
-          }
+          },
         );
 
         const data = await response.json();
 
         if (!response.ok) {
           throw new Error(
-            data.error || "Unable to load approval requests."
+            data.error || "Unable to load approval requests.",
           );
         }
 
         setApprovals(
-          Array.isArray(data.approvals) ? data.approvals : []
+          Array.isArray(data.approvals) ? data.approvals : [],
         );
 
-        setCounts({
-          ...EMPTY_COUNTS,
-          ...(data.counts ?? {}),
+        setSummary({
+          ...EMPTY_SUMMARY,
+          ...(data.summary ?? {}),
         });
-
-        setTotal(Number(data.pagination?.total ?? 0));
-        setTotalPages(Number(data.pagination?.totalPages ?? 0));
       } catch (err) {
         setError(
           err instanceof Error
             ? err.message
-            : "Unable to load approval requests."
+            : "Unable to load approval requests.",
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [page, status]
+    [status],
   );
 
   useEffect(() => {
     void loadApprovals();
   }, [loadApprovals]);
 
-  function changeStatus(value: string) {
-    setStatus(value);
+  const total = approvals.length;
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(total / PAGE_SIZE),
+  );
+
+  const visibleApprovals = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return approvals.slice(start, start + PAGE_SIZE);
+  }, [approvals, page]);
+
+  useEffect(() => {
     setPage(1);
     setSelected(null);
+  }, [status]);
+
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
+  function changeStatus(value: string) {
+    setStatus(value);
   }
 
   return (
     <main className="space-y-7 pb-10">
-      {/* Header */}
       <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-500">
@@ -270,54 +314,42 @@ export default function AIApprovalsPage() {
         </button>
       </header>
 
-      {/* Summary */}
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <MetricCard
           label="Pending review"
-          value={counts.pending}
+          value={summary.pending}
           icon={<Clock3 size={19} />}
           tone="bg-amber-50 text-amber-700"
         />
 
         <MetricCard
           label="Approved"
-          value={counts.approved}
+          value={summary.approved}
           icon={<CheckCircle2 size={19} />}
           tone="bg-emerald-50 text-emerald-700"
         />
 
         <MetricCard
           label="Rejected"
-          value={counts.rejected}
+          value={summary.rejected}
           icon={<XCircle size={19} />}
           tone="bg-rose-50 text-rose-700"
         />
 
         <MetricCard
           label="Expired"
-          value={counts.expired}
+          value={summary.expired}
           icon={<AlertCircle size={19} />}
           tone="bg-slate-100 text-slate-600"
         />
+
+        <MetricCard
+          label="Cancelled"
+          value={summary.cancelled}
+          icon={<XCircle size={19} />}
+          tone="bg-orange-50 text-orange-700"
+        />
       </section>
-
-      {/* Notices */}
-      {notice && (
-        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-
-          <p>{notice}</p>
-
-          <button
-            type="button"
-            onClick={() => setNotice("")}
-            className="ml-auto text-emerald-700 hover:text-emerald-900"
-            aria-label="Dismiss notification"
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -336,7 +368,6 @@ export default function AIApprovalsPage() {
         </div>
       )}
 
-      {/* Approval list */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
@@ -345,8 +376,11 @@ export default function AIApprovalsPage() {
             </h2>
 
             <p className="mt-1 text-xs text-slate-500">
-              {total.toLocaleString()} request
-              {total === 1 ? "" : "s"} found
+              {status === "all"
+                ? "Showing the latest approval requests"
+                : `Showing ${status} approval requests`}
+              {" · "}
+              {total.toLocaleString()} loaded
             </p>
           </div>
 
@@ -363,7 +397,9 @@ export default function AIApprovalsPage() {
             <select
               id="approval-status"
               value={status}
-              onChange={(event) => changeStatus(event.target.value)}
+              onChange={(event) =>
+                changeStatus(event.target.value)
+              }
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             >
               {STATUS_OPTIONS.map((option) => (
@@ -401,7 +437,7 @@ export default function AIApprovalsPage() {
         ) : (
           <>
             <div className="divide-y divide-slate-100">
-              {approvals.map((approval) => (
+              {visibleApprovals.map((approval) => (
                 <article
                   key={approval.id}
                   className="flex flex-col gap-4 px-4 py-4 transition hover:bg-slate-50/70 sm:px-5 lg:flex-row lg:items-center lg:justify-between"
@@ -414,7 +450,7 @@ export default function AIApprovalsPage() {
 
                       <span
                         className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ring-1 ring-inset ${statusClasses(
-                          approval.status
+                          approval.status,
                         )}`}
                       >
                         {approval.status}
@@ -435,9 +471,12 @@ export default function AIApprovalsPage() {
                       </span>
 
                       <span>
-                        Agent{" "}
-                        {approval.agent?.name ||
-                          (approval.agentId ? approval.agentId : "Not linked")}
+                        Requested by{" "}
+                        {displayUser(approval.requestedBy)}
+                      </span>
+
+                      <span>
+                        Task {approval.task?.title || "Not linked"}
                       </span>
                     </div>
                   </div>
@@ -451,16 +490,23 @@ export default function AIApprovalsPage() {
                       <Eye size={15} />
                       View details
                     </button>
+
+                    <Link
+                      href={`/admin/ai-sales/approvals/${approval.id}/audit`}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <ShieldCheck size={15} />
+                      Audit
+                    </Link>
                   </div>
                 </article>
               ))}
             </div>
 
-            {/* Pagination */}
             <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <p className="text-xs text-slate-500">
-                Page {page} of {Math.max(totalPages, 1)} · Showing{" "}
-                {approvals.length} of {total}
+                Page {page} of {totalPages} · Showing{" "}
+                {visibleApprovals.length} of {total} loaded
               </p>
 
               <div className="flex items-center gap-2">
@@ -480,9 +526,7 @@ export default function AIApprovalsPage() {
                   type="button"
                   onClick={() =>
                     setPage((current) =>
-                      totalPages > 0
-                        ? Math.min(totalPages, current + 1)
-                        : current
+                      Math.min(totalPages, current + 1),
                     )
                   }
                   disabled={page >= totalPages || loading}
@@ -497,7 +541,6 @@ export default function AIApprovalsPage() {
         )}
       </section>
 
-      {/* Local approval details panel */}
       {selected && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
           <button
@@ -519,7 +562,7 @@ export default function AIApprovalsPage() {
                 </h2>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Agent: {selected.agent?.name || "Not linked"}
+                  Request ID: {selected.id}
                 </p>
               </div>
 
@@ -538,14 +581,10 @@ export default function AIApprovalsPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${statusClasses(
-                      selected.status
+                      selected.status,
                     )}`}
                   >
                     {selected.status}
-                  </span>
-
-                  <span className="text-xs text-slate-400">
-                    Request ID: {selected.id}
                   </span>
                 </div>
 
@@ -555,6 +594,20 @@ export default function AIApprovalsPage() {
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Requested by</p>
+                  <p className="mt-1 break-words text-sm font-medium text-slate-800">
+                    {displayUser(selected.requestedBy)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Decided by</p>
+                  <p className="mt-1 break-words text-sm font-medium text-slate-800">
+                    {displayUser(selected.decidedBy)}
+                  </p>
+                </div>
+
                 <div className="rounded-xl bg-slate-50 p-3">
                   <p className="text-xs text-slate-500">Created</p>
                   <p className="mt-1 text-sm font-medium text-slate-800">
@@ -570,19 +623,30 @@ export default function AIApprovalsPage() {
                 </div>
 
                 <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Approved at</p>
+                  <p className="text-xs text-slate-500">Decision time</p>
                   <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatDate(selected.approvedAt)}
+                    {formatDate(selected.decidedAt)}
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Rejected at</p>
+                  <p className="text-xs text-slate-500">Related task</p>
                   <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatDate(selected.rejectedAt)}
+                    {selected.task?.title || "Not linked"}
                   </p>
                 </div>
               </div>
+
+              {selected.decisionNote && (
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Decision note
+                  </h3>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
+                    {selected.decisionNote}
+                  </p>
+                </div>
+              )}
 
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-slate-900">
@@ -600,12 +664,21 @@ export default function AIApprovalsPage() {
                 </h3>
 
                 <p className="mt-1 text-xs leading-5 text-amber-900">
-                  Approval and execution are separate operations. Review
-                  the proposed action carefully. The AI workforce must
-                  not execute sensitive actions without the required
-                  authorization.
+                  Approval and execution are separate operations.
+                  Reviewing or approving a request does not mean that
+                  every proposed action is automatically executed.
+                  Sensitive actions must have an explicitly implemented
+                  and authorized execution handler.
                 </p>
               </div>
+
+              <Link
+                href={`/admin/ai-sales/approvals/${selected.id}/audit`}
+                className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
+              >
+                <ShieldCheck size={16} />
+                View approval audit history
+              </Link>
             </div>
 
             <div className="border-t border-slate-200 p-4">

@@ -16,16 +16,29 @@ import {
   XCircle,
 } from "lucide-react";
 
+type AuditActor = {
+  id?: string | null;
+  name?: string | null;
+  email?: string | null;
+};
+
 type AuditEvent = {
   id: string;
   action?: string | null;
   actorType?: string | null;
   actorUserId?: string | null;
+  actor?: AuditActor | null;
   createdAt?: string | null;
   details?: unknown;
   resourceType?: string | null;
   resourceId?: string | null;
   agentId?: string | null;
+};
+
+type ApprovalUser = {
+  id?: string | null;
+  name?: string | null;
+  email?: string | null;
 };
 
 type Approval = {
@@ -40,6 +53,8 @@ type Approval = {
   expiresAt?: string | null;
   requestedById?: string | null;
   decidedById?: string | null;
+  requestedBy?: ApprovalUser | null;
+  decidedBy?: ApprovalUser | null;
 };
 
 type ApiResponse = {
@@ -47,8 +62,11 @@ type ApiResponse = {
   error?: string;
   approval?: Approval;
   auditLogs?: AuditEvent[];
-  events?: AuditEvent[];
-  logs?: AuditEvent[];
+  audit?: AuditEvent[];
+  summary?: {
+    totalEvents?: number;
+    latestEventAt?: string | null;
+  };
 };
 
 function formatDate(value?: string | null) {
@@ -121,12 +139,20 @@ function eventIcon(action?: string | null) {
   return <Clock3 size={18} />;
 }
 
+function displayUser(user?: ApprovalUser | null, fallbackId?: string | null) {
+  if (user?.name?.trim()) return user.name;
+  if (user?.email?.trim()) return user.email;
+  if (fallbackId) return fallbackId;
+  return "Not available";
+}
+
 export default function ApprovalAuditPage() {
   const params = useParams<{ id: string }>();
   const approvalId = params?.id ?? "";
 
   const [approval, setApproval] = useState<Approval | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [summary, setSummary] = useState<ApiResponse["summary"]>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -160,7 +186,7 @@ export default function ApprovalAuditPage() {
 
         const data = (await response.json()) as ApiResponse;
 
-        if (!response.ok) {
+        if (!response.ok || !data.success) {
           throw new Error(
             data.error || "Unable to load approval audit history."
           );
@@ -168,12 +194,13 @@ export default function ApprovalAuditPage() {
 
         setApproval(data.approval ?? null);
 
-        const auditEvents =
-          data.auditLogs ?? data.events ?? data.logs ?? [];
+        const auditEvents = data.auditLogs ?? data.audit ?? [];
 
         setEvents(
           Array.isArray(auditEvents) ? auditEvents : []
         );
+
+        setSummary(data.summary);
       } catch (err) {
         setError(
           err instanceof Error
@@ -203,7 +230,6 @@ export default function ApprovalAuditPage() {
 
   return (
     <main className="space-y-7 pb-10">
-      {/* Breadcrumb and header */}
       <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
@@ -270,7 +296,6 @@ export default function ApprovalAuditPage() {
         </div>
       </header>
 
-      {/* Security notice */}
       <section className="flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4">
         <ShieldCheck
           size={21}
@@ -290,7 +315,6 @@ export default function ApprovalAuditPage() {
         </div>
       </section>
 
-      {/* Error */}
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <AlertCircle size={19} className="mt-0.5 shrink-0" />
@@ -312,7 +336,6 @@ export default function ApprovalAuditPage() {
         </div>
       ) : (
         <>
-          {/* Approval summary */}
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -334,7 +357,7 @@ export default function ApprovalAuditPage() {
               </span>
             </div>
 
-            <div className="grid gap-5 p-5 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-5 p-5 sm:grid-cols-2 xl:grid-cols-3">
               <div>
                 <p className="text-xs font-medium text-slate-500">
                   Request ID
@@ -349,7 +372,22 @@ export default function ApprovalAuditPage() {
                   Requested by
                 </p>
                 <p className="mt-1 text-sm font-semibold text-slate-800">
-                  {approval?.requestedById ?? "Not available"}
+                  {displayUser(
+                    approval?.requestedBy,
+                    approval?.requestedById
+                  )}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Decided by
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-800">
+                  {displayUser(
+                    approval?.decidedBy,
+                    approval?.decidedById
+                  )}
                 </p>
               </div>
 
@@ -368,6 +406,15 @@ export default function ApprovalAuditPage() {
                 </p>
                 <p className="mt-1 text-sm font-semibold text-slate-800">
                   {formatDate(approval?.decidedAt)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Expiration date
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-800">
+                  {formatDate(approval?.expiresAt)}
                 </p>
               </div>
             </div>
@@ -396,7 +443,6 @@ export default function ApprovalAuditPage() {
             </div>
           </section>
 
-          {/* Audit timeline */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -410,10 +456,15 @@ export default function ApprovalAuditPage() {
               </div>
 
               <span className="w-fit rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-                {orderedEvents.length} event
-                {orderedEvents.length === 1 ? "" : "s"}
+                {summary?.totalEvents ?? orderedEvents.length} events
               </span>
             </div>
+
+            {summary?.latestEventAt && (
+              <p className="mt-3 text-xs text-slate-500">
+                Latest activity: {formatDate(summary.latestEventAt)}
+              </p>
+            )}
 
             {orderedEvents.length === 0 ? (
               <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-5 py-12 text-center">
@@ -451,9 +502,10 @@ export default function ApprovalAuditPage() {
                             </h3>
 
                             <p className="mt-1 text-xs text-slate-500">
-                              {event.actorType
-                                ? `Actor: ${event.actorType}`
-                                : "Actor not specified"}
+                              {event.actor?.name ||
+                                event.actor?.email ||
+                                event.actorType ||
+                                "Actor not specified"}
                             </p>
                           </div>
 

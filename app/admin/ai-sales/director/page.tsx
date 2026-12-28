@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import {
   ArrowUp,
@@ -24,11 +25,18 @@ import {
 
 type ChatRole = "user" | "assistant";
 
-type SpeechRecognitionAlternativeLike = { transcript: string };
-type SpeechRecognitionResultLike = { 0: SpeechRecognitionAlternativeLike };
+type SpeechRecognitionAlternativeLike = {
+  transcript: string;
+};
+
+type SpeechRecognitionResultLike = {
+  0: SpeechRecognitionAlternativeLike;
+};
+
 type SpeechRecognitionEventLike = {
   results: ArrayLike<SpeechRecognitionResultLike>;
 };
+
 type SpeechRecognitionLike = {
   lang: string;
   interimResults: boolean;
@@ -45,6 +53,25 @@ type ChatMessage = {
   role: ChatRole;
   content: string;
   createdAt: Date;
+};
+
+type DirectorResponse = {
+  reply?: string;
+  message?: string;
+  error?: string;
+  model?: string;
+  generatedAt?: string;
+  reportingPeriod?: {
+    label?: string;
+    from?: string;
+    to?: string;
+  };
+  capabilities?: {
+    liveBusinessData?: boolean;
+    dataScope?: string;
+    readOnly?: boolean;
+    canExecuteActions?: boolean;
+  };
 };
 
 const suggestions = [
@@ -98,17 +125,47 @@ export default function AiSalesDirectorPage() {
   const [speakReplies, setSpeakReplies] = useState(true);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const sendingLock = useRef(false);
 
   const hasConversation = messages.length > 0;
 
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Recognition may already have stopped.
+      }
+
+      if (
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
+    });
+  }, []);
+
   async function sendMessage(overrideText?: string) {
     const prompt = (overrideText ?? input).trim();
 
     if (!prompt || sendingLock.current) return;
+
+    if (prompt.length > 6000) {
+      setError("Your message must be 6,000 characters or fewer.");
+      return;
+    }
 
     sendingLock.current = true;
 
@@ -119,34 +176,34 @@ export default function AiSalesDirectorPage() {
       createdAt: new Date(),
     };
 
-    const nextMessages = [...messages, userMessage];
+    // Send only the previous messages as history.
+    // The API adds the current message itself.
+    const previousHistory = messages.map(({ role, content }) => ({
+      role,
+      content,
+    }));
 
-    setMessages(nextMessages);
+    setMessages((current) => [...current, userMessage]);
     setInput("");
     setError("");
     setSending(true);
 
-    requestAnimationFrame(() => {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    });
+    scrollToBottom();
 
     try {
-      // This reuses the existing AI Director API route.
       const response = await fetch("/api/admin/ai-sales/director", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
+        cache: "no-store",
         body: JSON.stringify({
           message: prompt,
-          history: nextMessages.map(({ role, content }) => ({
-            role,
-            content,
-          })),
+          history: previousHistory,
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
+      const data = (await response.json().catch(() => ({}))) as DirectorResponse;
 
       if (!response.ok) {
         throw new Error(
@@ -164,30 +221,35 @@ export default function AiSalesDirectorPage() {
             : "";
 
       if (!reply.trim()) {
-        throw new Error("The AI Director returned an empty response.");
+        throw new Error(
+          "The AI Director returned an empty response.",
+        );
       }
 
-      setMessages((current) => [
-        ...current,
-        {
-          id: createMessageId(),
-          role: "assistant",
-          content: reply,
-          createdAt: new Date(),
-        },
-      ]);
+      const assistantMessage: ChatMessage = {
+        id: createMessageId(),
+        role: "assistant",
+        content: reply,
+        createdAt: new Date(),
+      };
 
-      if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window) {
+      setMessages((current) => [...current, assistantMessage]);
+
+      if (
+        speakReplies &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
         window.speechSynthesis.cancel();
+
         const utterance = new SpeechSynthesisUtterance(reply);
         utterance.lang = "en-US";
         utterance.rate = 1;
+
         window.speechSynthesis.speak(utterance);
       }
 
-      requestAnimationFrame(() => {
-        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-      });
+      scrollToBottom();
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -216,57 +278,87 @@ export default function AiSalesDirectorPage() {
   function startListening() {
     if (typeof window === "undefined") return;
 
+    const speechWindow = window as Window & {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+
     const SpeechRecognitionConstructor =
-      (window as Window & {
-        SpeechRecognition?: new () => SpeechRecognitionLike;
-        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-      }).SpeechRecognition ??
-      (window as Window & {
-        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-      }).webkitSpeechRecognition;
+      speechWindow.SpeechRecognition ??
+      speechWindow.webkitSpeechRecognition;
 
     if (!SpeechRecognitionConstructor) {
-      setError("Voice input is not supported in this browser. Please use Chrome or type your message.");
+      setError(
+        "Voice input is not supported in this browser. Please use Chrome or type your message.",
+      );
       return;
     }
 
     setError("");
-    const recognition = new SpeechRecognitionConstructor();
-    recognition.lang = "en-US";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript?.trim();
-      if (transcript) setInput((current) => current ? `${current} ${transcript}` : transcript);
-    };
-    recognition.onerror = (event) => {
-      setError(event.error === "not-allowed"
-        ? "Microphone permission was denied. Allow microphone access in your browser settings."
-        : "Voice input could not be completed. Please try again or type your message.");
-      setListening(false);
-    };
-    recognition.onend = () => setListening(false);
-    recognitionRef.current = recognition;
 
     try {
+      const recognition = new SpeechRecognitionConstructor();
+
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0]?.[0]?.transcript?.trim();
+
+        if (transcript) {
+          setInput((current) =>
+            current ? `${current} ${transcript}` : transcript,
+          );
+        }
+      };
+
+      recognition.onerror = (event) => {
+        setError(
+          event.error === "not-allowed"
+            ? "Microphone permission was denied. Allow microphone access in your browser settings."
+            : "Voice input could not be completed. Please try again or type your message.",
+        );
+
+        setListening(false);
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = recognition;
       recognition.start();
       setListening(true);
     } catch {
+      recognitionRef.current = null;
       setListening(false);
       setError("The microphone could not be started. Please try again.");
     }
   }
 
   function stopListening() {
-    recognitionRef.current?.stop();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Recognition may already have stopped.
+    }
+
+    recognitionRef.current = null;
     setListening(false);
   }
 
   function toggleReplySpeech() {
     setSpeakReplies((current) => {
-      if (current && typeof window !== "undefined" && "speechSynthesis" in window) {
+      if (
+        current &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
         window.speechSynthesis.cancel();
       }
+
       return !current;
     });
   }
@@ -275,12 +367,18 @@ export default function AiSalesDirectorPage() {
     if (sending) return;
 
     stopListening();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+
+    if (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
       window.speechSynthesis.cancel();
     }
+
     setMessages([]);
     setInput("");
     setError("");
+
     textareaRef.current?.focus();
   }
 
@@ -292,9 +390,11 @@ export default function AiSalesDirectorPage() {
             <BrainCircuit className="h-4 w-4" />
             AI SALES / DIRECTOR
           </div>
+
           <h1 className="text-3xl font-bold tracking-tight text-slate-900">
             AI Sales Director
           </h1>
+
           <p className="mt-1 max-w-2xl text-sm text-slate-500">
             Your strategic command interface for KoniqTech sales growth,
             market planning and AI workforce operations.
@@ -318,11 +418,13 @@ export default function AiSalesDirectorPage() {
             <Bot className="h-4 w-4 text-indigo-600" />
             Assistant
           </div>
+
           <p className="mt-3 text-lg font-semibold text-slate-900">
             AI Sales Director
           </p>
+
           <p className="mt-1 text-xs text-slate-500">
-            Connected through the existing Director API
+            Connected through the Director API
           </p>
         </div>
 
@@ -331,11 +433,15 @@ export default function AiSalesDirectorPage() {
             <MessageSquareText className="h-4 w-4 text-indigo-600" />
             Conversation
           </div>
+
           <p className="mt-3 text-lg font-semibold text-slate-900">
-            {hasConversation ? `${messages.length} messages` : "New session"}
+            {hasConversation
+              ? `${messages.length} messages`
+              : "New session"}
           </p>
+
           <p className="mt-1 text-xs text-slate-500">
-            Messages stay in this browser page session
+            Current browser page session
           </p>
         </div>
 
@@ -344,9 +450,11 @@ export default function AiSalesDirectorPage() {
             <Clock3 className="h-4 w-4 text-indigo-600" />
             Operating mode
           </div>
+
           <p className="mt-3 text-lg font-semibold text-slate-900">
             Advisory
           </p>
+
           <p className="mt-1 text-xs text-slate-500">
             No campaign, payment or account changes from this chat
           </p>
@@ -359,26 +467,43 @@ export default function AiSalesDirectorPage() {
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
               <Sparkles className="h-5 w-5" />
             </div>
+
             <div>
               <h2 className="font-semibold text-slate-900">
                 Talk to your AI Director
               </h2>
+
               <p className="text-xs text-slate-500">
                 Ask questions, analyze performance and plan next steps
               </p>
             </div>
           </div>
+
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={toggleReplySpeech}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${speakReplies ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-500"}`}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                speakReplies
+                  ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                  : "border-slate-200 bg-white text-slate-500"
+              }`}
               aria-pressed={speakReplies}
-              title={speakReplies ? "Turn off spoken replies" : "Turn on spoken replies"}
+              title={
+                speakReplies
+                  ? "Turn off spoken replies"
+                  : "Turn on spoken replies"
+              }
             >
-              {speakReplies ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {speakReplies ? (
+                <Volume2 className="h-3.5 w-3.5" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+
               {speakReplies ? "Voice replies on" : "Voice replies off"}
             </button>
+
             <span className="hidden rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 sm:inline-flex">
               Super Admin workspace
             </span>
@@ -395,6 +520,7 @@ export default function AiSalesDirectorPage() {
               <h3 className="text-center text-2xl font-bold tracking-tight text-slate-900">
                 What should we work on today?
               </h3>
+
               <p className="mx-auto mt-2 max-w-xl text-center text-sm leading-6 text-slate-500">
                 Ask the Director to review sales performance, identify
                 promising markets, improve demo bookings or plan your AI
@@ -414,9 +540,11 @@ export default function AiSalesDirectorPage() {
                       className="group rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Icon className="mb-3 h-5 w-5 text-indigo-600" />
+
                       <span className="block text-sm font-semibold text-slate-800">
                         {item.title}
                       </span>
+
                       <span className="mt-1 block text-xs leading-5 text-slate-500">
                         {item.description}
                       </span>
@@ -437,7 +565,9 @@ export default function AiSalesDirectorPage() {
                 <div
                   key={message.id}
                   className={`flex gap-3 ${
-                    message.role === "user" ? "justify-end" : "justify-start"
+                    message.role === "user"
+                      ? "justify-end"
+                      : "justify-start"
                   }`}
                 >
                   {message.role === "assistant" && (
@@ -456,6 +586,7 @@ export default function AiSalesDirectorPage() {
                     <p className="whitespace-pre-wrap break-words">
                       {message.content}
                     </p>
+
                     <div
                       className={`mt-2 text-[10px] ${
                         message.role === "user"
@@ -480,6 +611,7 @@ export default function AiSalesDirectorPage() {
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
                     <Bot className="h-4 w-4" />
                   </div>
+
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Director is analyzing your request…
@@ -521,17 +653,28 @@ export default function AiSalesDirectorPage() {
                   <span className="text-[11px] text-slate-400">
                     Enter to send · Shift + Enter for a new line
                   </span>
+
                   <button
                     type="button"
                     onClick={listening ? stopListening : startListening}
                     disabled={sending}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition ${listening ? "bg-rose-50 text-rose-700" : "text-slate-500 hover:bg-slate-100 hover:text-indigo-700"}`}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                      listening
+                        ? "bg-rose-50 text-rose-700"
+                        : "text-slate-500 hover:bg-slate-100 hover:text-indigo-700"
+                    }`}
                     aria-pressed={listening}
                   >
-                    {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    {listening ? (
+                      <MicOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5" />
+                    )}
+
                     {listening ? "Stop recording" : "Speak"}
                   </button>
                 </div>
+
                 <button
                   type="submit"
                   disabled={!input.trim() || sending}
@@ -557,10 +700,11 @@ export default function AiSalesDirectorPage() {
 
       <footer className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-500">
         <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+
         <p>
-          Conversations are held in page memory and are cleared when you start
-          a new conversation or leave the page. This page does not save chat
-          history to the database.
+          Conversations are currently held in page memory and are cleared
+          when you start a new conversation or leave the page. Persistent
+          conversation history has not yet been implemented.
         </p>
       </footer>
     </main>

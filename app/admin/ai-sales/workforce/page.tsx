@@ -11,10 +11,7 @@ import {
   PauseCircle,
   ShieldCheck,
   Sparkles,
-  Users,
   Workflow,
-  XCircle,
-  Zap,
 } from "lucide-react";
 
 import { auth } from "@/auth";
@@ -420,6 +417,17 @@ export default async function AISalesWorkforcePage() {
 
             <p className="mt-2 text-xs text-slate-400">
               {workspace.name}
+            </p>
+
+            <Link
+              href="/admin/ai-sales/workforce/new"
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+            >
+              <Sparkles size={16} />
+              Open agent setup
+            </Link>
+            <p className="mt-2 text-center text-[11px] text-slate-400">
+              New agents remain drafts and require review.
             </p>
           </div>
         </div>

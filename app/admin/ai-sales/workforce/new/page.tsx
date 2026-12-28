@@ -2,10 +2,16 @@
 "use client";
 
 import {
-  FormEvent,
   useMemo,
   useState,
 } from "react";
+import type { FormEvent } from "react";
+import {
+  SALES_AI_AGENT_CATALOG,
+  buildSalesAIAgentInstructions,
+  getSalesAIAgentDefinition,
+  type SalesAIAgentType,
+} from "@/shared/lib/ai-sales/agent-catalog";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -18,97 +24,36 @@ import {
   Sparkles,
 } from "lucide-react";
 
-type AgentType =
-  | "lead_finder"
-  | "research"
-  | "email"
-  | "qualification"
-  | "calendar"
-  | "voice"
-  | "linkedin_assistant"
-  | "follow_up"
-  | "custom";
+type AgentType = SalesAIAgentType | "custom";
 
 const AGENT_TYPES: {
   value: AgentType;
   label: string;
   description: string;
 }[] = [
-  {
-    value: "lead_finder",
-    label: "Lead Finder Agent",
-    description: "Find and identify potential business prospects.",
-  },
-  {
-    value: "research",
-    label: "Research Agent",
-    description: "Research companies, industries and decision-makers.",
-  },
-  {
-    value: "email",
-    label: "Email Agent",
-    description: "Prepare and manage personalized email outreach.",
-  },
-  {
-    value: "qualification",
-    label: "Qualification Agent",
-    description: "Evaluate prospects and identify sales opportunities.",
-  },
-  {
-    value: "calendar",
-    label: "Calendar Agent",
-    description: "Assist with demo scheduling and availability.",
-  },
-  {
-    value: "voice",
-    label: "Voice Agent",
-    description: "Support voice-based prospect conversations.",
-  },
-  {
-    value: "linkedin_assistant",
-    label: "LinkedIn Assistant",
-    description: "Prepare LinkedIn research and human-reviewed outreach.",
-  },
-  {
-    value: "follow_up",
-    label: "Follow-up Agent",
-    description: "Prepare follow-ups and track prospect responses.",
-  },
+  ...SALES_AI_AGENT_CATALOG.map((definition) => ({
+    value: definition.type,
+    label: definition.name,
+    description: definition.description,
+  })),
   {
     value: "custom",
     label: "Custom Agent",
-    description: "Create a specialist with your own responsibilities.",
+    description: "Create a specialist with your own responsibilities and boundaries.",
   },
 ];
 
-const DEFAULT_INSTRUCTIONS: Record<string, string> = {
-  lead_finder:
-    "Identify suitable business prospects for KoniqTech. Focus on the selected countries and industries. Collect relevant business information from permitted sources. Do not contact prospects or create external accounts without authorization.",
+const CUSTOM_INSTRUCTIONS =
+  "Describe the agent's responsibilities, operating boundaries, expected outputs and escalation requirements. This agent must not perform external or consequential actions without explicit approval.";
 
-  research:
-    "Research companies and their business requirements. Identify relevant decision-makers, business size, industry and potential CRM needs. Clearly distinguish verified information from assumptions.",
-
-  email:
-    "Prepare personalized and professional sales emails for KoniqTech prospects. Adapt the message to the prospect's industry and business requirements. Do not send emails without the required approval and verified consent or lawful basis.",
-
-  qualification:
-    "Evaluate prospects using business fit, industry, company size, requirements, interest and buying readiness. Explain the qualification score and supporting evidence. Do not invent prospect information.",
-
-  calendar:
-    "Assist the Super Admin with demo scheduling. The Super Admin is the default demo presenter. Check authorized calendar availability and request human direction when the Super Admin is unavailable. Never automatically reassign a demo.",
-
-  voice:
-    "Support authorized sales conversations using approved scripts and provider integrations. Identify the caller appropriately, respect opt-out requests and applicable calling restrictions, and escalate sensitive questions to a human.",
-
-  linkedin_assistant:
-    "Research relevant LinkedIn prospects and prepare personalized connection requests and messages for human review. Do not scrape LinkedIn or perform unauthorized automated actions.",
-
-  follow_up:
-    "Prepare timely and relevant follow-up messages based on the prospect's previous interactions. Respect communication preferences, opt-outs and configured outreach limits.",
-
-  custom:
-    "Describe the agent's responsibilities, operating boundaries, expected outputs and escalation requirements.",
-};
+function getDefaultInstructions(type: AgentType): string {
+  if (type === "custom") return CUSTOM_INSTRUCTIONS;
+  return (
+    buildSalesAIAgentInstructions(type) ??
+    getSalesAIAgentDefinition(type)?.instructions ??
+    CUSTOM_INSTRUCTIONS
+  );
+}
 
 function createSlug(value: string) {
   return value
@@ -129,16 +74,23 @@ export default function NewAISalesAgentPage() {
   const [description, setDescription] = useState("");
   const [emailAddress, setEmailAddress] = useState("");
   const [instructions, setInstructions] = useState(
-    DEFAULT_INSTRUCTIONS.lead_finder,
+    getDefaultInstructions("lead_finder"),
   );
 
   const [model, setModel] = useState("");
-  const [temperature, setTemperature] = useState("0.3");
-  const [maxTokens, setMaxTokens] = useState("2000");
-  const [dailyTaskLimit, setDailyTaskLimit] = useState("100");
+  const [temperature, setTemperature] = useState(
+    String(getSalesAIAgentDefinition("lead_finder")?.defaultTemperature ?? 0.2),
+  );
+  const [maxTokens, setMaxTokens] = useState(
+    String(getSalesAIAgentDefinition("lead_finder")?.defaultMaxTokens ?? 2500),
+  );
+  const [dailyTaskLimit, setDailyTaskLimit] = useState(
+    String(getSalesAIAgentDefinition("lead_finder")?.defaultDailyTaskLimit ?? 100),
+  );
 
   const [capabilitiesText, setCapabilitiesText] = useState(
-    "research, qualification, reporting",
+    getSalesAIAgentDefinition("lead_finder")?.capabilities.join(", ") ??
+      "research, qualification, reporting",
   );
 
   const [submitting, setSubmitting] = useState(false);
@@ -159,8 +111,16 @@ export default function NewAISalesAgentPage() {
   }
 
   function handleAgentTypeChange(value: AgentType) {
+    const definition =
+      value === "custom" ? undefined : getSalesAIAgentDefinition(value);
+
     setAgentType(value);
-    setInstructions(DEFAULT_INSTRUCTIONS[value]);
+    setInstructions(getDefaultInstructions(value));
+    setDescription(definition?.description ?? "");
+    setTemperature(String(definition?.defaultTemperature ?? 0.3));
+    setMaxTokens(String(definition?.defaultMaxTokens ?? 2000));
+    setDailyTaskLimit(String(definition?.defaultDailyTaskLimit ?? 100));
+    setCapabilitiesText(definition?.capabilities.join(", ") ?? "");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -275,13 +235,20 @@ export default function NewAISalesAgentPage() {
       setAgentType("lead_finder");
       setDescription("");
       setEmailAddress("");
-      setInstructions(DEFAULT_INSTRUCTIONS.lead_finder);
+      setInstructions(getDefaultInstructions("lead_finder"));
       setModel("");
-      setTemperature("0.3");
-      setMaxTokens("2000");
-      setDailyTaskLimit("100");
+      setTemperature(
+        String(getSalesAIAgentDefinition("lead_finder")?.defaultTemperature ?? 0.2),
+      );
+      setMaxTokens(
+        String(getSalesAIAgentDefinition("lead_finder")?.defaultMaxTokens ?? 2500),
+      );
+      setDailyTaskLimit(
+        String(getSalesAIAgentDefinition("lead_finder")?.defaultDailyTaskLimit ?? 100),
+      );
       setCapabilitiesText(
-        "research, qualification, reporting",
+        getSalesAIAgentDefinition("lead_finder")?.capabilities.join(", ") ??
+          "research, qualification, reporting",
       );
     } catch (err) {
       setError(
@@ -477,6 +444,11 @@ export default function NewAISalesAgentPage() {
               {selectedType && (
                 <p className="mt-2 text-xs text-slate-500">
                   {selectedType.description}
+                </p>
+              )}
+              {agentType !== "custom" && (
+                <p className="mt-2 text-xs text-blue-700">
+                  Instructions, capabilities and safe operating defaults are loaded from the central agent catalogue. You can review and edit the instructions below.
                 </p>
               )}
             </div>

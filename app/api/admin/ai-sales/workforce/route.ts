@@ -2,6 +2,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
+import {
+  getSalesAIAgentDefinition,
+  getSalesAIAgentTypes,
+} from "@/shared/lib/ai-sales/agent-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -181,6 +185,18 @@ function validateAgentInput(body: AgentInput) {
     };
   }
 
+  // Keep the API aligned with the central catalogue. Custom agents remain
+  // supported, but unknown specialist types are rejected.
+  const knownAgentTypes = getSalesAIAgentTypes();
+  const agentDefinition = getSalesAIAgentDefinition(agentType);
+  const isCustomAgent = agentType === "custom";
+
+  if (!isCustomAgent && !knownAgentTypes.some((knownType) => knownType === agentType)) {
+    return {
+      error: "This agent type is not available in the KoniqTech agent catalogue.",
+    };
+  }
+
   if (!instructions || instructions.length > 20000) {
     return {
       error:
@@ -215,7 +231,7 @@ function validateAgentInput(body: AgentInput) {
 
   const temperature =
     body.temperature === undefined || body.temperature === null
-      ? null
+      ? agentDefinition?.defaultTemperature ?? null
       : body.temperature;
 
   if (
@@ -232,7 +248,7 @@ function validateAgentInput(body: AgentInput) {
 
   const maxTokens =
     body.maxTokens === undefined || body.maxTokens === null
-      ? null
+      ? agentDefinition?.defaultMaxTokens ?? null
       : body.maxTokens;
 
   if (
@@ -249,7 +265,7 @@ function validateAgentInput(body: AgentInput) {
 
   const dailyTaskLimit =
     body.dailyTaskLimit === undefined
-      ? DEFAULT_DAILY_TASK_LIMIT
+      ? agentDefinition?.defaultDailyTaskLimit ?? DEFAULT_DAILY_TASK_LIMIT
       : body.dailyTaskLimit;
 
   if (

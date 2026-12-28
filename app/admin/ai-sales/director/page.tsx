@@ -9,19 +9,19 @@ import {
   BrainCircuit,
   ChartNoAxesCombined,
   Clock3,
+  History,
   Loader2,
   MessageSquareText,
   Mic,
   MicOff,
   Plus,
+  RefreshCw,
   Sparkles,
   Target,
   TrendingUp,
   Users,
   Volume2,
   VolumeX,
-  History,
-  RefreshCw,
 } from "lucide-react";
 
 type ChatRole = "user" | "assistant";
@@ -40,36 +40,33 @@ type Conversation = {
   channel: string;
   createdAt: string;
   updatedAt: string;
-  _count?: {
-    messages: number;
-  };
+  _count?: { messages: number };
 };
 
-type SpeechRecognitionAlternativeLike = {
-  transcript: string;
+type SpeechResult = {
+  0: { transcript: string };
+  isFinal: boolean;
 };
 
-type SpeechRecognitionResultLike = {
-  0: SpeechRecognitionAlternativeLike;
+type SpeechEvent = {
+  resultIndex: number;
+  results: ArrayLike<SpeechResult>;
 };
 
-type SpeechRecognitionEventLike = {
-  results: ArrayLike<SpeechRecognitionResultLike>;
-};
-
-type SpeechRecognitionLike = {
+type Recognition = {
   lang: string;
-  interimResults: boolean;
   continuous: boolean;
+  interimResults: boolean;
   maxAlternatives: number;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onresult: ((event: SpeechEvent) => void) | null;
   onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort: () => void;
 };
 
-type SpeechVoice = {
+type Voice = {
   voiceURI: string;
   name: string;
   lang: string;
@@ -84,16 +81,17 @@ type DirectorResponse = {
   conversationTitle?: string | null;
 };
 
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => Recognition;
+  webkitSpeechRecognition?: new () => Recognition;
+};
+
+const SETTINGS_KEY = "koniqtech-director-voice-settings";
+
 const languages = [
-  { label: "English (US)", code: "en-US" },
   { label: "English (India)", code: "en-IN" },
-  { label: "Malayalam", code: "ml-IN" },
+  { label: "English (US)", code: "en-US" },
   { label: "Hindi", code: "hi-IN" },
-  { label: "Tamil", code: "ta-IN" },
-  { label: "Telugu", code: "te-IN" },
-  { label: "Kannada", code: "kn-IN" },
-  { label: "Arabic", code: "ar-SA" },
-  { label: "French", code: "fr-FR" },
 ];
 
 const suggestions = [
@@ -127,8 +125,25 @@ const suggestions = [
   },
 ];
 
-function createMessageId() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+const SEND_COMMANDS = [
+  "go ahead",
+  "answer this",
+  "send",
+  "send it",
+  "submit",
+  "that's all",
+  "that is all",
+  "आगे बढ़ो",
+  "आगे बढ़िए",
+  "जवाब दो",
+  "जवाब दीजिए",
+  "भेजो",
+  "भेज दीजिए",
+  "सबमिट करो",
+];
+
+function createId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 function formatTime(date: Date) {
@@ -138,12 +153,38 @@ function formatTime(date: Date) {
   });
 }
 
-function formatDate(date: string) {
-  return new Date(date).toLocaleDateString([], {
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString([], {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
+}
+
+function cleanTranscript(value: string) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function extractSendCommand(value: string) {
+  const normalized = cleanTranscript(value).toLowerCase();
+
+  for (const command of SEND_COMMANDS) {
+    const escaped = command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const expression = new RegExp(
+      `(?:^|[\\s,，.!?।])${escaped}[\\s,，.!?।]*$`,
+      "i",
+    );
+
+    if (expression.test(normalized)) {
+      const message = normalized
+        .replace(expression, "")
+        .trim();
+
+      return { matched: true, message };
+    }
+  }
+
+  return { matched: false, message: value.trim() };
 }
 
 export default function AiSalesDirectorPage() {
@@ -156,79 +197,55 @@ export default function AiSalesDirectorPage() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState("");
 
+  const [voiceMode, setVoiceMode] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(true);
 
-  const [language, setLanguage] = useState("en-US");
-  const [voices, setVoices] = useState<SpeechVoice[]>([]);
+  const [language, setLanguage] = useState("en-IN");
+  const [voices, setVoices] = useState<Voice[]>([]);
   const [selectedVoice, setSelectedVoice] = useState("");
   const [voiceType, setVoiceType] = useState<"all" | "male" | "female">("all");
   const [speechRate, setSpeechRate] = useState(1);
 
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const recognitionRef = useRef<Recognition | null>(null);
+  const shouldListenRef = useRef(false);
+  const sendingLock = useRef(false);
+  const startingRecognitionRef = useRef(false);
+  const inputRef = useRef("");
+  const languageRef = useRef(language);
+  const voiceModeRef = useRef(false);
+  const speakRepliesRef = useRef(true);
+  const selectedVoiceRef = useRef("");
+  const speechRateRef = useRef(1);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const sendingLock = useRef(false);
 
   const hasConversation = messages.length > 0;
 
-  const filteredVoices = voices.filter((voice) => {
-    const voiceLanguage = voice.lang.toLowerCase();
-    const wantedLanguage = language.toLowerCase();
+  useEffect(() => {
+    inputRef.current = input;
+  }, [input]);
 
-    return (
-      voiceLanguage === wantedLanguage ||
-      voiceLanguage.startsWith(wantedLanguage.split("-")[0])
-    );
-  });
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
-  const availableVoices = filteredVoices.filter((voice) => {
-    if (voiceType === "all") return true;
+  useEffect(() => {
+    voiceModeRef.current = voiceMode;
+  }, [voiceMode]);
 
-    // Browsers do not expose a reliable voice-gender property.
-    // These name checks are only suggestions, not guaranteed identification.
-    const name = voice.name.toLowerCase();
+  useEffect(() => {
+    speakRepliesRef.current = speakReplies;
+  }, [speakReplies]);
 
-    const femaleWords = [
-      "female",
-      "woman",
-      "zira",
-      "samantha",
-      "susan",
-      "karen",
-      "veena",
-      "priya",
-      "heera",
-      "lekha",
-      "swara",
-    ];
+  useEffect(() => {
+    selectedVoiceRef.current = selectedVoice;
+  }, [selectedVoice]);
 
-    const maleWords = [
-      "male",
-      "man",
-      "david",
-      "mark",
-      "daniel",
-      "ravi",
-      "arjun",
-      "mohan",
-      "microsoft rishi",
-    ];
-
-    const matchesFemale = femaleWords.some((word) =>
-      name.includes(word),
-    );
-
-    const matchesMale = maleWords.some((word) =>
-      name.includes(word),
-    );
-
-    return voiceType === "female" ? matchesFemale : matchesMale;
-  });
-
-  const selectedVoiceObject = voices.find(
-    (voice) => voice.voiceURI === selectedVoice,
-  );
+  useEffect(() => {
+    speechRateRef.current = speechRate;
+  }, [speechRate]);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -241,26 +258,19 @@ export default function AiSalesDirectorPage() {
 
   const loadConversations = useCallback(async () => {
     try {
-      const response = await fetch(
-        "/api/admin/ai-sales/director",
-        {
-          method: "GET",
-          cache: "no-store",
-        },
-      );
+      const response = await fetch("/api/admin/ai-sales/director", {
+        method: "GET",
+        cache: "no-store",
+      });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.error || "Unable to load conversations.",
-        );
+        throw new Error(data.error || "Unable to load conversations.");
       }
 
       setConversations(
-        Array.isArray(data.conversations)
-          ? data.conversations
-          : [],
+        Array.isArray(data.conversations) ? data.conversations : [],
       );
     } catch (caught) {
       setError(
@@ -277,36 +287,28 @@ export default function AiSalesDirectorPage() {
     async (id: string) => {
       if (sendingLock.current) return;
 
+      stopVoiceMode();
       setLoadingHistory(true);
       setError("");
 
       try {
         const response = await fetch(
           `/api/admin/ai-sales/director?conversationId=${encodeURIComponent(id)}`,
-          {
-            method: "GET",
-            cache: "no-store",
-          },
+          { method: "GET", cache: "no-store" },
         );
 
         const data = await response.json();
 
         if (!response.ok) {
-          throw new Error(
-            data.error || "Unable to open this conversation.",
-          );
+          throw new Error(data.error || "Unable to open this conversation.");
         }
 
         const loadedMessages: ChatMessage[] = (
           Array.isArray(data.messages) ? data.messages : []
         )
           .filter(
-            (item: {
-              role?: string;
-              content?: string;
-            }) =>
-              (item.role === "user" ||
-                item.role === "assistant") &&
+            (item: { role?: string; content?: string }) =>
+              (item.role === "user" || item.role === "assistant") &&
               typeof item.content === "string",
           )
           .map(
@@ -341,13 +343,47 @@ export default function AiSalesDirectorPage() {
   );
 
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SETTINGS_KEY);
+
+      if (saved) {
+        const settings = JSON.parse(saved);
+
+        if (["en-IN", "en-US", "hi-IN"].includes(settings.language)) {
+          setLanguage(settings.language);
+        }
+
+        if (typeof settings.selectedVoice === "string") {
+          setSelectedVoice(settings.selectedVoice);
+        }
+
+        if (["all", "male", "female"].includes(settings.voiceType)) {
+          setVoiceType(settings.voiceType);
+        }
+
+        if (typeof settings.speechRate === "number") {
+          setSpeechRate(
+            Math.min(1.3, Math.max(0.7, settings.speechRate)),
+          );
+        }
+
+        if (typeof settings.speakReplies === "boolean") {
+          setSpeakReplies(settings.speakReplies);
+        }
+      }
+    } catch {
+      // Ignore invalid browser settings.
+    }
+
     void loadConversations();
 
     return () => {
+      shouldListenRef.current = false;
+
       try {
-        recognitionRef.current?.stop();
+        recognitionRef.current?.abort();
       } catch {
-        // Recognition may already have stopped.
+        // Recognition may already be stopped.
       }
 
       if ("speechSynthesis" in window) {
@@ -357,36 +393,57 @@ export default function AiSalesDirectorPage() {
   }, [loadConversations]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({
+          language,
+          selectedVoice,
+          voiceType,
+          speechRate,
+          speakReplies,
+        }),
+      );
+    } catch {
+      // Browser storage may be unavailable.
+    }
+  }, [language, selectedVoice, voiceType, speechRate, speakReplies]);
+
+  useEffect(() => {
     if (!("speechSynthesis" in window)) return;
 
     const updateVoices = () => {
-      const available = window.speechSynthesis
-        .getVoices()
-        .map((voice) => ({
-          voiceURI: voice.voiceURI,
-          name: voice.name,
-          lang: voice.lang,
-          default: voice.default,
-        }));
+      const available = window.speechSynthesis.getVoices().map((voice) => ({
+        voiceURI: voice.voiceURI,
+        name: voice.name,
+        lang: voice.lang,
+        default: voice.default,
+      }));
 
       setVoices(available);
 
-      if (!selectedVoice && available.length > 0) {
-        const matching = available.find((voice) =>
-          voice.lang.toLowerCase().startsWith("en"),
-        );
+      const savedVoice = selectedVoiceRef.current;
 
-        setSelectedVoice(
-          (matching || available[0]).voiceURI,
-        );
+      if (savedVoice && available.some((voice) => voice.voiceURI === savedVoice)) {
+        return;
+      }
+
+      const languagePrefix = languageRef.current.split("-")[0].toLowerCase();
+
+      const matching = available.find(
+        (voice) =>
+          voice.lang.toLowerCase().startsWith(languagePrefix),
+      );
+
+      if (matching) {
+        setSelectedVoice(matching.voiceURI);
+      } else if (!savedVoice && available.length > 0) {
+        setSelectedVoice(available[0].voiceURI);
       }
     };
 
     updateVoices();
-    window.speechSynthesis.addEventListener(
-      "voiceschanged",
-      updateVoices,
-    );
+    window.speechSynthesis.addEventListener("voiceschanged", updateVoices);
 
     return () => {
       window.speechSynthesis.removeEventListener(
@@ -394,10 +451,113 @@ export default function AiSalesDirectorPage() {
         updateVoices,
       );
     };
-  }, [selectedVoice]);
+  }, []);
+
+  const filteredVoices = voices.filter((voice) => {
+    const prefix = language.split("-")[0].toLowerCase();
+    return voice.lang.toLowerCase().startsWith(prefix);
+  });
+
+  const availableVoices = filteredVoices.filter((voice) => {
+    if (voiceType === "all") return true;
+
+    const name = voice.name.toLowerCase();
+
+    const femaleNames = [
+      "female",
+      "woman",
+      "zira",
+      "samantha",
+      "susan",
+      "karen",
+      "veena",
+      "priya",
+      "heera",
+      "lekha",
+      "swara",
+      "google हिन्दी",
+    ];
+
+    const maleNames = [
+      "male",
+      "man",
+      "david",
+      "mark",
+      "daniel",
+      "ravi",
+      "arjun",
+      "mohan",
+    ];
+
+    const matchesFemale = femaleNames.some((word) => name.includes(word));
+    const matchesMale = maleNames.some((word) => name.includes(word));
+
+    return voiceType === "female" ? matchesFemale : matchesMale;
+  });
+
+  function stopRecognitionOnly() {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+
+    try {
+      recognition?.stop();
+    } catch {
+      // Recognition may already have stopped.
+    }
+
+    setListening(false);
+  }
+
+  function stopVoiceMode() {
+    shouldListenRef.current = false;
+    voiceModeRef.current = false;
+    setVoiceMode(false);
+    stopRecognitionOnly();
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function speakReply(reply: string) {
+    if (!speakRepliesRef.current || !("speechSynthesis" in window)) {
+      if (shouldListenRef.current) {
+        window.setTimeout(() => startRecognition(), 500);
+      }
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(reply);
+    utterance.lang = languageRef.current;
+    utterance.rate = speechRateRef.current;
+
+    const chosenVoice = window.speechSynthesis
+      .getVoices()
+      .find((voice) => voice.voiceURI === selectedVoiceRef.current);
+
+    if (chosenVoice) {
+      utterance.voice = chosenVoice;
+    }
+
+    utterance.onend = () => {
+      if (shouldListenRef.current) {
+        window.setTimeout(() => startRecognition(), 600);
+      }
+    };
+
+    utterance.onerror = () => {
+      if (shouldListenRef.current) {
+        window.setTimeout(() => startRecognition(), 600);
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
 
   async function sendMessage(overrideText?: string) {
-    const prompt = (overrideText ?? input).trim();
+    const prompt = cleanTranscript(overrideText ?? input);
 
     if (!prompt || sendingLock.current) return;
 
@@ -407,114 +567,309 @@ export default function AiSalesDirectorPage() {
     }
 
     sendingLock.current = true;
+    stopRecognitionOnly();
 
-    const userMessage: ChatMessage = {
-      id: createMessageId(),
-      role: "user",
-      content: prompt,
-      createdAt: new Date(),
-    };
+    setMessages((current) => [
+      ...current,
+      {
+        id: createId(),
+        role: "user",
+        content: prompt,
+        createdAt: new Date(),
+      },
+    ]);
 
-    setMessages((current) => [...current, userMessage]);
     setInput("");
+    inputRef.current = "";
     setError("");
     setSending(true);
-
     scrollToBottom();
 
     try {
-      const response = await fetch(
-        "/api/admin/ai-sales/director",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          cache: "no-store",
-          body: JSON.stringify({
-            message: prompt,
-            conversationId,
-          }),
-        },
-      );
+      const response = await fetch("/api/admin/ai-sales/director", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          message: prompt,
+          conversationId,
+          language,
+        }),
+      });
 
-      const data =
-        (await response.json().catch(() => ({}))) as DirectorResponse;
+      const data = (await response.json().catch(() => ({}))) as DirectorResponse;
 
       if (!response.ok) {
         throw new Error(
-          data.error ||
-            "The AI Director could not process your request.",
+          data.error || "The AI Director could not process your request.",
         );
       }
 
-      const reply =
-        typeof data.reply === "string" ? data.reply : "";
+      const reply = typeof data.reply === "string" ? data.reply : "";
 
       if (!reply.trim() || !data.conversationId) {
         throw new Error(
-          "The Director returned an incomplete response. Please refresh and check your saved conversation.",
+          "The Director returned an incomplete response. Please check the conversation API.",
         );
       }
 
       setConversationId(data.conversationId);
 
-      const assistantMessage: ChatMessage = {
-        id: createMessageId(),
-        role: "assistant",
-        content: reply,
-        createdAt: new Date(),
-      };
-
       setMessages((current) => [
         ...current,
-        assistantMessage,
+        {
+          id: createId(),
+          role: "assistant",
+          content: reply,
+          createdAt: new Date(),
+        },
       ]);
 
       await loadConversations();
-
-      if (
-        speakReplies &&
-        "speechSynthesis" in window
-      ) {
-        window.speechSynthesis.cancel();
-
-        const utterance = new SpeechSynthesisUtterance(reply);
-        utterance.lang = language;
-        utterance.rate = speechRate;
-
-        const voice = voices.find(
-          (item) => item.voiceURI === selectedVoice,
-        );
-
-        if (voice) {
-          const browserVoice =
-            window.speechSynthesis
-              .getVoices()
-              .find(
-                (item) => item.voiceURI === voice.voiceURI,
-              );
-
-          if (browserVoice) {
-            utterance.voice = browserVoice;
-          }
-        }
-
-        window.speechSynthesis.speak(utterance);
-      }
-
       scrollToBottom();
+      speakReply(reply);
     } catch (caught) {
       setError(
         caught instanceof Error
           ? caught.message
           : "Unable to contact the AI Director. Please try again.",
       );
+
+      if (shouldListenRef.current) {
+        window.setTimeout(() => startRecognition(), 800);
+      }
     } finally {
       setSending(false);
       sendingLock.current = false;
-      textareaRef.current?.focus();
     }
+  }
+
+  function startRecognition() {
+    if (!shouldListenRef.current || sendingLock.current) return;
+    if (recognitionRef.current || startingRecognitionRef.current) return;
+
+    const speechWindow = window as SpeechWindow;
+    const Constructor =
+      speechWindow.SpeechRecognition ||
+      speechWindow.webkitSpeechRecognition;
+
+    if (!Constructor) {
+      setError(
+        "Voice recognition is not supported by this browser. Please use the latest Google Chrome.",
+      );
+      stopVoiceMode();
+      return;
+    }
+
+    startingRecognitionRef.current = true;
+
+    try {
+      const recognition = new Constructor();
+
+      recognition.lang = languageRef.current;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event) => {
+        let finalText = "";
+        let interimText = "";
+
+        for (
+          let index = event.resultIndex;
+          index < event.results.length;
+          index++
+        ) {
+          const result = event.results[index];
+          const transcript = result?.[0]?.transcript || "";
+
+          if (result?.isFinal) {
+            finalText += ` ${transcript}`;
+          } else {
+            interimText += ` ${transcript}`;
+          }
+        }
+
+        if (finalText.trim()) {
+          const combined = cleanTranscript(
+            `${inputRef.current} ${finalText}`,
+          );
+
+          const command = extractSendCommand(combined);
+
+          if (command.matched) {
+            const finalMessage = command.message;
+
+            inputRef.current = finalMessage;
+            setInput(finalMessage);
+
+            if (finalMessage.trim()) {
+              void sendMessage(finalMessage);
+            } else {
+              setError(
+                "Please speak your message first, then say Go ahead or आगे बढ़ो.",
+              );
+            }
+
+            return;
+          }
+
+          inputRef.current = combined;
+          setInput(combined);
+        } else if (interimText.trim()) {
+          const preview = cleanTranscript(
+            `${inputRef.current} ${interimText}`,
+          );
+
+          setInput(preview);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        const messages: Record<string, string> = {
+          "not-allowed":
+            "Microphone permission denied. Allow microphone access in Chrome site settings.",
+          "audio-capture":
+            "No microphone detected. Check your microphone connection.",
+          "no-speech":
+            "No speech detected. The Director will keep listening.",
+          network:
+            "Speech recognition network error. Check your internet connection.",
+          "service-not-allowed":
+            "The browser speech recognition service is unavailable.",
+        };
+
+        if (event.error === "no-speech" || event.error === "aborted") {
+          return;
+        }
+
+        setError(
+          messages[event.error || ""] ||
+            "Voice recognition stopped unexpectedly.",
+        );
+
+        if (
+          event.error === "not-allowed" ||
+          event.error === "service-not-allowed"
+        ) {
+          stopVoiceMode();
+        }
+      };
+
+      recognition.onend = () => {
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
+        }
+
+        setListening(false);
+        startingRecognitionRef.current = false;
+
+        if (shouldListenRef.current && !sendingLock.current) {
+          window.setTimeout(() => startRecognition(), 500);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setListening(true);
+    } catch {
+      recognitionRef.current = null;
+      startingRecognitionRef.current = false;
+      setListening(false);
+
+      setError(
+        "Could not start the microphone. Check Chrome microphone permissions.",
+      );
+    } finally {
+      startingRecognitionRef.current = false;
+    }
+  }
+
+  async function startVoiceMode() {
+    if (sendingLock.current || shouldListenRef.current) return;
+
+    setError("");
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError(
+        "Microphone access is unavailable. Open KoniqTech using HTTPS and allow microphone access.",
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+
+      stream.getTracks().forEach((track) => track.stop());
+
+      shouldListenRef.current = true;
+      voiceModeRef.current = true;
+      setVoiceMode(true);
+
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+
+      startRecognition();
+    } catch (caught) {
+      setError(
+        caught instanceof DOMException &&
+          caught.name === "NotAllowedError"
+          ? "Microphone access is blocked. Click the site settings icon near the address bar, allow Microphone, and reload."
+          : "Unable to access the microphone. Check your device and browser settings.",
+      );
+    }
+  }
+
+  function changeLanguage(nextLanguage: string) {
+    if (!["en-IN", "en-US", "hi-IN"].includes(nextLanguage)) return;
+
+    const wasListening = shouldListenRef.current;
+
+    stopRecognitionOnly();
+    setLanguage(nextLanguage);
+    languageRef.current = nextLanguage;
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    if (wasListening) {
+      window.setTimeout(() => startRecognition(), 400);
+    }
+  }
+
+  function changeVoice(nextVoice: string) {
+    setSelectedVoice(nextVoice);
+    selectedVoiceRef.current = nextVoice;
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function toggleReplySpeech() {
+    const next = !speakRepliesRef.current;
+    speakRepliesRef.current = next;
+    setSpeakReplies(next);
+
+    if (!next && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function startNewConversation() {
+    if (sending) return;
+
+    stopVoiceMode();
+    setConversationId(null);
+    setMessages([]);
+    setInput("");
+    inputRef.current = "";
+    setError("");
+    textareaRef.current?.focus();
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -522,174 +877,11 @@ export default function AiSalesDirectorPage() {
     void sendMessage();
   }
 
-  function handleKeyDown(
-    event: KeyboardEvent<HTMLTextAreaElement>,
-  ) {
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void sendMessage();
     }
-  }
-
-  async function startListening() {
-    if (typeof window === "undefined") return;
-
-    const speechWindow = window as Window & {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-
-    const SpeechRecognitionConstructor =
-      speechWindow.SpeechRecognition ||
-      speechWindow.webkitSpeechRecognition;
-
-    if (!SpeechRecognitionConstructor) {
-      setError(
-        "Voice input is not supported by this browser. Please use an up-to-date Chrome browser or type your message.",
-      );
-      return;
-    }
-
-    setError("");
-
-    try {
-      // Check microphone access before starting recognition.
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-        });
-
-        stream.getTracks().forEach((track) => track.stop());
-      }
-
-      const recognition = new SpeechRecognitionConstructor();
-
-      recognition.lang = language;
-      recognition.interimResults = true;
-      recognition.continuous = true;
-      recognition.maxAlternatives = 1;
-
-      recognition.onresult = (event) => {
-        let transcript = "";
-
-        for (
-          let index = 0;
-          index < event.results.length;
-          index++
-        ) {
-          transcript +=
-            event.results[index]?.[0]?.transcript || "";
-        }
-
-        const cleanTranscript = transcript.trim();
-
-        if (cleanTranscript) {
-          setInput(cleanTranscript);
-        }
-      };
-
-      recognition.onerror = (event) => {
-        const errorMessages: Record<string, string> = {
-          "not-allowed":
-            "Microphone permission was denied. Allow microphone access for this website in Chrome settings.",
-          "audio-capture":
-            "No microphone was detected. Check your microphone connection.",
-          "no-speech":
-            "No speech was detected. Please speak clearly and try again.",
-          network:
-            "Speech recognition network error. Check your internet connection.",
-          "service-not-allowed":
-            "The browser speech recognition service is unavailable.",
-          aborted:
-            "Voice recording was stopped.",
-        };
-
-        setError(
-          errorMessages[event.error || ""] ||
-            "Voice input could not be completed. Please try again.",
-        );
-
-        setListening(false);
-      };
-
-      recognition.onend = () => {
-        setListening(false);
-        recognitionRef.current = null;
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-      setListening(true);
-    } catch (caught) {
-      recognitionRef.current = null;
-      setListening(false);
-
-      if (
-        caught instanceof DOMException &&
-        caught.name === "NotAllowedError"
-      ) {
-        setError(
-          "Microphone permission is blocked. Click the site settings icon near the address bar and allow microphone access.",
-        );
-      } else {
-        setError(
-          "The microphone could not be started. Check microphone permissions and try again.",
-        );
-      }
-    }
-  }
-
-  function stopListening() {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Recognition may already have stopped.
-    }
-
-    recognitionRef.current = null;
-    setListening(false);
-  }
-
-  function toggleReplySpeech() {
-    setSpeakReplies((current) => {
-      if (current && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-
-      return !current;
-    });
-  }
-
-  function startNewConversation() {
-    if (sending) return;
-
-    stopListening();
-
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-
-    // Do not delete the existing database conversation.
-    setConversationId(null);
-    setMessages([]);
-    setInput("");
-    setError("");
-
-    textareaRef.current?.focus();
-  }
-
-  function changeLanguage(nextLanguage: string) {
-    setLanguage(nextLanguage);
-
-    if (listening) {
-      stopListening();
-    }
-
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-
-    setSelectedVoice("");
   }
 
   return (
@@ -715,7 +907,7 @@ export default function AiSalesDirectorPage() {
           type="button"
           onClick={startNewConversation}
           disabled={!hasConversation || sending}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
         >
           <Plus className="h-4 w-4" />
           New conversation
@@ -742,14 +934,10 @@ export default function AiSalesDirectorPage() {
             Conversation
           </div>
           <p className="mt-3 text-lg font-semibold text-slate-900">
-            {hasConversation
-              ? `${messages.length} messages`
-              : "New conversation"}
+            {hasConversation ? `${messages.length} messages` : "New conversation"}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {conversationId
-              ? "Saved in PostgreSQL"
-              : "Ready to start"}
+            {conversationId ? "Saved in PostgreSQL" : "Ready to start"}
           </p>
         </div>
 
@@ -758,9 +946,7 @@ export default function AiSalesDirectorPage() {
             <Clock3 className="h-4 w-4 text-indigo-600" />
             Operating mode
           </div>
-          <p className="mt-3 text-lg font-semibold text-slate-900">
-            Advisory
-          </p>
+          <p className="mt-3 text-lg font-semibold text-slate-900">Advisory</p>
           <p className="mt-1 text-xs text-slate-500">
             Operational actions require separate approvals
           </p>
@@ -783,9 +969,7 @@ export default function AiSalesDirectorPage() {
               title="Refresh conversation history"
             >
               <RefreshCw
-                className={`h-4 w-4 ${
-                  loadingHistory ? "animate-spin" : ""
-                }`}
+                className={`h-4 w-4 ${loadingHistory ? "animate-spin" : ""}`}
               />
             </button>
           </div>
@@ -815,7 +999,6 @@ export default function AiSalesDirectorPage() {
                   <p className="line-clamp-2 text-sm font-semibold text-slate-800">
                     {item.title || "Untitled conversation"}
                   </p>
-
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="text-[10px] text-slate-400">
                       {formatDate(item.updatedAt)}
@@ -836,13 +1019,12 @@ export default function AiSalesDirectorPage() {
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
                 <Sparkles className="h-5 w-5" />
               </div>
-
               <div>
                 <h2 className="font-semibold text-slate-900">
                   Talk to your AI Director
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Text and multilingual voice interface
+                  English and Hindi voice conversation
                 </p>
               </div>
             </div>
@@ -850,7 +1032,7 @@ export default function AiSalesDirectorPage() {
             <button
               type="button"
               onClick={toggleReplySpeech}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${
                 speakReplies
                   ? "border-indigo-200 bg-indigo-50 text-indigo-700"
                   : "border-slate-200 bg-white text-slate-500"
@@ -918,9 +1100,7 @@ export default function AiSalesDirectorPage() {
                   <div
                     key={message.id}
                     className={`flex gap-3 ${
-                      message.role === "user"
-                        ? "justify-end"
-                        : "justify-start"
+                      message.role === "user" ? "justify-end" : "justify-start"
                     }`}
                   >
                     {message.role === "assistant" && (
@@ -939,7 +1119,6 @@ export default function AiSalesDirectorPage() {
                       <p className="whitespace-pre-wrap break-words">
                         {message.content}
                       </p>
-
                       <div
                         className={`mt-2 text-[10px] ${
                           message.role === "user"
@@ -986,14 +1165,12 @@ export default function AiSalesDirectorPage() {
               </div>
             )}
 
-            <div className="mx-auto mb-3 grid max-w-3xl gap-3 sm:grid-cols-2">
+            <div className="mx-auto mb-4 grid max-w-3xl gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold text-slate-600">
                 Voice language
                 <select
                   value={language}
-                  onChange={(event) =>
-                    changeLanguage(event.target.value)
-                  }
+                  onChange={(event) => changeLanguage(event.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-700 outline-none focus:border-indigo-400"
                 >
                   {languages.map((item) => (
@@ -1009,47 +1186,35 @@ export default function AiSalesDirectorPage() {
                 <select
                   value={voiceType}
                   onChange={(event) =>
-                    setVoiceType(
-                      event.target.value as
-                        | "all"
-                        | "male"
-                        | "female",
-                    )
+                    setVoiceType(event.target.value as "all" | "male" | "female")
                   }
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-700 outline-none focus:border-indigo-400"
                 >
                   <option value="all">All available voices</option>
-                  <option value="male">Male (name-based suggestions)</option>
-                  <option value="female">Female (name-based suggestions)</option>
+                  <option value="male">Male (name-based filter)</option>
+                  <option value="female">Female (name-based filter)</option>
                 </select>
               </label>
 
               <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
-                Select available voice
+                Select voice
                 <select
                   value={selectedVoice}
-                  onChange={(event) =>
-                    setSelectedVoice(event.target.value)
-                  }
+                  onChange={(event) => changeVoice(event.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-700 outline-none focus:border-indigo-400"
                 >
-                  <option value="">
-                    Browser default voice
-                  </option>
+                  <option value="">Browser default voice</option>
                   {availableVoices.map((voice) => (
-                    <option
-                      key={voice.voiceURI}
-                      value={voice.voiceURI}
-                    >
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
                       {voice.name} — {voice.lang}
                       {voice.default ? " (Default)" : ""}
                     </option>
                   ))}
                 </select>
-
                 <span className="mt-1 block font-normal text-slate-400">
-                  {availableVoices.length} matching browser voices found.
-                  Voice availability depends on your device.
+                  {availableVoices.length} matching voices available on this device.
+                  Gender labels are approximate because browsers do not provide
+                  reliable voice-gender metadata.
                 </span>
               </label>
 
@@ -1061,12 +1226,41 @@ export default function AiSalesDirectorPage() {
                   max="1.3"
                   step="0.1"
                   value={speechRate}
-                  onChange={(event) =>
-                    setSpeechRate(Number(event.target.value))
-                  }
+                  onChange={(event) => setSpeechRate(Number(event.target.value))}
                   className="mt-2 w-full accent-indigo-600"
                 />
               </label>
+            </div>
+
+            <div className="mx-auto mb-3 flex max-w-3xl flex-wrap items-center gap-2">
+              {!voiceMode ? (
+                <button
+                  type="button"
+                  onClick={() => void startVoiceMode()}
+                  disabled={sending}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <Mic className="h-4 w-4" />
+                  Start Voice Conversation
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopVoiceMode}
+                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-rose-700"
+                >
+                  <MicOff className="h-4 w-4" />
+                  Stop Voice Conversation
+                </button>
+              )}
+
+              <span className="text-xs text-slate-500">
+                {listening
+                  ? "Listening. Say Go ahead or आगे बढ़ो when finished."
+                  : voiceMode
+                    ? "Voice mode is active. Preparing microphone..."
+                    : "Voice mode is off."}
+              </span>
             </div>
 
             <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
@@ -1074,46 +1268,22 @@ export default function AiSalesDirectorPage() {
                 <textarea
                   ref={textareaRef}
                   value={input}
-                  onChange={(event) =>
-                    setInput(event.target.value)
-                  }
+                  onChange={(event) => {
+                    inputRef.current = event.target.value;
+                    setInput(event.target.value);
+                  }}
                   onKeyDown={handleKeyDown}
                   rows={2}
                   maxLength={6000}
-                  placeholder="Ask your AI Director anything about KoniqTech..."
+                  placeholder="Speak or type your message..."
                   className="max-h-40 min-h-[56px] w-full resize-y border-0 bg-transparent px-3 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:ring-0"
                   disabled={sending}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="text-[11px] text-slate-400">
-                      Enter to send · Shift + Enter for a new line
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={
-                        listening
-                          ? stopListening
-                          : () => void startListening()
-                      }
-                      disabled={sending}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition ${
-                        listening
-                          ? "bg-rose-50 text-rose-700"
-                          : "text-slate-500 hover:bg-slate-100 hover:text-indigo-700"
-                      }`}
-                      aria-pressed={listening}
-                    >
-                      {listening ? (
-                        <MicOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Mic className="h-3.5 w-3.5" />
-                      )}
-                      {listening ? "Stop recording" : "Speak"}
-                    </button>
-                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Enter to send · Shift + Enter for a new line
+                  </span>
 
                   <button
                     type="submit"
@@ -1144,7 +1314,8 @@ export default function AiSalesDirectorPage() {
         <p>
           Conversations are saved in the platform database. You can reopen
           previous conversations from the history panel. Voice recognition
-          and spoken replies use the voices supported by your browser.
+          and spoken replies use the voices installed on your browser and
+          device.
         </p>
       </footer>
     </main>

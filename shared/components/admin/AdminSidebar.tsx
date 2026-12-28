@@ -1,665 +1,407 @@
-"use client"
 
-import Image from "next/image"
-import Link from "next/link"
+"use client";
 
-import {
-  useEffect,
-  useMemo,
-  useState,
-} from "react"
-
-import { usePathname } from "next/navigation"
-
-import { getSession } from "next-auth/react"
-
-import clsx from "clsx"
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
+import { getSession } from "next-auth/react";
+import clsx from "clsx";
 
 import {
   Search,
   ChevronRight,
   ChevronDown,
-} from "lucide-react"
+} from "lucide-react";
 
-import SidebarFooter from "./SidebarFooter"
+import SidebarFooter from "./SidebarFooter";
 
 import {
   MENU_BY_ROLE,
   ROLE,
   type AdminMenuItem,
   type AdminMenuSection,
-} from "@/shared/config/admin-menu"
-
-/* ==========================================================
-   TYPES
-========================================================== */
+} from "@/shared/config/admin-menu";
 
 type SidebarUser = {
-  id?: string
-  name?: string
-  email?: string
-  image?: string
-  role?: string | null
-  employeeRole?: string | null
-  employeeId?: string | null
-}
+  id?: string;
+  name?: string;
+  email?: string;
+  image?: string;
+  role?: string | null;
+  employeeRole?: string | null;
+  employeeId?: string | null;
+};
+
+const AI_SALES_SECTION = "AI Sales Workforce";
+const SIDEBAR_STORAGE_KEY = "admin-sidebar-expanded";
+const AI_DEFAULT_KEY = "admin-sidebar-ai-default-open-v2";
 
 function normalizeEmployeeRole(value?: string | null): string {
   return String(value ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, "_")
+    .replace(/[\s-]+/g, "_");
 }
 
-/* ==========================================================
-   COMPONENT
-========================================================== */
-
 export default function AdminSidebar() {
+  const pathname = usePathname();
 
-  const pathname =
-    usePathname()
+  const [user, setUser] = useState<SidebarUser>({});
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<string[]>([
+    AI_SALES_SECTION,
+  ]);
+  const [expandedLoaded, setExpandedLoaded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
-  const [user, setUser] =
-    useState<SidebarUser>({})
-
-  const [search, setSearch] =
-    useState("")
-
-  const [loading, setLoading] =
-    useState(true)
-
-  const [expanded, setExpanded] =
-    useState<string[]>(["AI Workforce"])
-
-
-    const [expandedLoaded, setExpandedLoaded] =
-    useState(false)
-
-  const [collapsed, setCollapsed] =
-    useState(false)
-
-  /* ========================================================
-     SAVE EXPANDED STATE
-  ======================================================== */
-
+  // Restore sidebar preferences.
   useEffect(() => {
-  if (!expandedLoaded) return
+    try {
+      const savedExpanded = localStorage.getItem(
+        SIDEBAR_STORAGE_KEY,
+      );
 
-  localStorage.setItem(
-    "admin-sidebar-expanded",
-    JSON.stringify(expanded)
-  )
-}, [expanded, expandedLoaded])
+      const aiDefaultApplied =
+        localStorage.getItem(AI_DEFAULT_KEY) === "true";
 
- 
+      let sections: string[] = [];
 
-    /* ========================================================
-     LOAD LOCAL STORAGE
-  ======================================================== */
-
-  useEffect(() => {
-    const savedExpanded = localStorage.getItem(
-      "admin-sidebar-expanded"
-    )
-
-    const aiDefaultApplied =
-      localStorage.getItem("admin-sidebar-ai-default-open-v1") === "true"
-
-    if (savedExpanded) {
-      try {
-        const parsedExpanded: unknown = JSON.parse(savedExpanded)
+      if (savedExpanded) {
+        const parsed: unknown = JSON.parse(savedExpanded);
 
         if (
-          Array.isArray(parsedExpanded) &&
-          parsedExpanded.every((item) => typeof item === "string")
+          Array.isArray(parsed) &&
+          parsed.every((item) => typeof item === "string")
         ) {
-          // Open AI Workforce once for existing users, while preserving
-          // their other saved section preferences.
-          setExpanded(
-            !aiDefaultApplied && !parsedExpanded.includes("AI Workforce")
-              ? [...parsedExpanded, "AI Workforce"]
-              : parsedExpanded
-          )
-        } else {
-          setExpanded(["AI Workforce"])
+          sections = parsed.map((item: string) =>
+            item === "AI Workforce"
+              ? AI_SALES_SECTION
+              : item,
+          );
         }
-      } catch {
-        setExpanded(["AI Workforce"])
       }
-    } else {
-      setExpanded(["AI Workforce"])
+
+      if (!savedExpanded || !aiDefaultApplied) {
+        if (!sections.includes(AI_SALES_SECTION)) {
+          sections.push(AI_SALES_SECTION);
+        }
+      }
+
+      setExpanded(sections);
+
+      localStorage.setItem(AI_DEFAULT_KEY, "true");
+
+      const savedSearch = localStorage.getItem(
+        "admin-sidebar-search",
+      );
+
+      if (savedSearch) {
+        setSearch(savedSearch);
+      }
+
+      const savedCollapsed = localStorage.getItem(
+        "admin-sidebar-collapsed",
+      );
+
+      if (savedCollapsed !== null) {
+        setCollapsed(savedCollapsed === "true");
+      }
+    } catch (error) {
+      console.error("Unable to restore sidebar preferences:", error);
+      setExpanded([AI_SALES_SECTION]);
+    } finally {
+      setExpandedLoaded(true);
     }
+  }, []);
 
-    if (!aiDefaultApplied) {
-      localStorage.setItem("admin-sidebar-ai-default-open-v1", "true")
-    }
-
-    const savedSearch = localStorage.getItem(
-      "admin-sidebar-search"
-    )
-
-    if (savedSearch) {
-      setSearch(savedSearch)
-    }
-
-    const savedCollapsed = localStorage.getItem(
-      "admin-sidebar-collapsed"
-    )
-
-    if (savedCollapsed) {
-      setCollapsed(savedCollapsed === "true")
-    }
-
-    // Mark loading complete only after saved state is restored.
-    setExpandedLoaded(true)
-  }, [])
-
-  /* ========================================================
-     SAVE COLLAPSED STATE
-  ======================================================== */
-
+  // Save expanded sections.
   useEffect(() => {
+    if (!expandedLoaded) return;
 
+    localStorage.setItem(
+      SIDEBAR_STORAGE_KEY,
+      JSON.stringify(expanded),
+    );
+  }, [expanded, expandedLoaded]);
+
+  // Save collapsed state.
+  useEffect(() => {
     localStorage.setItem(
       "admin-sidebar-collapsed",
-      String(collapsed)
-    )
+      String(collapsed),
+    );
+  }, [collapsed]);
 
-  }, [collapsed])
-
-  /* ========================================================
-     SAVE SEARCH
-  ======================================================== */
-
+  // Save menu search.
   useEffect(() => {
-
     localStorage.setItem(
       "admin-sidebar-search",
-      search
-    )
+      search,
+    );
+  }, [search]);
 
-  }, [search])
-
-  /* ========================================================
-     LOAD SESSION
-  ======================================================== */
-
+  // Load logged-in user.
   useEffect(() => {
-
-    let mounted = true
+    let mounted = true;
 
     async function loadSession() {
-
       try {
+        const session = await getSession();
 
-        const session =
-          await getSession()
+        if (mounted && session?.user) {
+          const sessionUser = session.user as any;
 
-        if (
-          mounted &&
-          session?.user
-        ) {
-
-          const sessionUser =
-            session.user as any
-
-    setUser({
-  id: (session.user as any).id,
-
-  name: (session.user as any).name,
-
-  email: session.user.email ?? "",
-
-  image: (session.user as any).image,
-
-  role:
-    (session.user as any).role ?? null,
-
-  employeeRole:
-    (session.user as any).employeeRole ?? null,
-
-  employeeId:
-    (session.user as any).employeeId ?? null,
-})
-
+          setUser({
+            id: sessionUser.id,
+            name: sessionUser.name,
+            email: session.user.email ?? "",
+            image: sessionUser.image,
+            role: sessionUser.role ?? null,
+            employeeRole: sessionUser.employeeRole ?? null,
+            employeeId: sessionUser.employeeId ?? null,
+          });
         }
-
       } catch (error) {
-
-        console.error(
-          "Failed to load admin session:",
-          error
-        )
-
+        console.error("Failed to load admin session:", error);
       } finally {
-
         if (mounted) {
-          setLoading(false)
+          setLoading(false);
         }
-
       }
-
     }
 
-    loadSession()
+    loadSession();
 
     return () => {
-      mounted = false
-    }
+      mounted = false;
+    };
+  }, []);
 
-  }, [])
+  // Resolve menu role.
+  const menuRole = (() => {
+    const userRole = String(user.role ?? "")
+      .trim()
+      .toLowerCase();
 
-  /* ========================================================
-     RESOLVE MENU ROLE
-  ======================================================== */
-
-  /* ==========================================================
-   RESOLVE ADMIN MENU ROLE
-========================================================== */
-
-
-/* ==========================================================
-   CURRENT MENU ROLE
-========================================================== */
-
-const menuRole =
-  (() => {
-    const userRole =
-      String(user.role ?? "")
-        .trim()
-        .toLowerCase()
-
-    // SUPER ADMIN
     if (userRole === "super_admin") {
-      return ROLE.SUPER_ADMIN
+      return ROLE.SUPER_ADMIN;
     }
 
-    // INTERNAL EMPLOYEE
     if (user.employeeId) {
-      const employeeRole =
-        normalizeEmployeeRole(user.employeeRole)
+      const employeeRole = normalizeEmployeeRole(
+        user.employeeRole,
+      );
 
       switch (employeeRole) {
         case "data_entry":
-          return ROLE.DATA_ENTRY
+          return ROLE.DATA_ENTRY;
 
         case "marketing":
-          return ROLE.MARKETING
+          return ROLE.MARKETING;
 
         case "sales":
         case "sales_executive":
         case "sales_manager":
         case "platform_sales":
-          return ROLE.PLATFORM_SALES
+          return ROLE.PLATFORM_SALES;
 
         case "support":
-          return ROLE.SUPPORT
+          return ROLE.SUPPORT;
 
         case "finance":
         case "accounting":
         case "accountant":
-          return ROLE.FINANCE
-
-        
+          return ROLE.FINANCE;
 
         case "customer_success":
-          return ROLE.CUSTOMER_SUCCESS
+          return ROLE.CUSTOMER_SUCCESS;
 
         case "platform_manager":
         case "manager":
-          return ROLE.PLATFORM_MANAGER
+          return ROLE.PLATFORM_MANAGER;
 
         default:
-          return null
+          return null;
       }
     }
 
-    // CUSTOMER CRM USER
-    return null
-  })()
-/* ==========================================================
-   ROLE MENU
-========================================================== */
+    return null;
+  })();
 
-const sections: AdminMenuSection[] =
-  menuRole
-    ? (
-        MENU_BY_ROLE[
-          menuRole
-        ] ?? []
-      )
-    : []
-  /* ========================================================
-     SEARCH FILTER
-  ======================================================== */
+  const sections: AdminMenuSection[] = menuRole
+    ? MENU_BY_ROLE[menuRole] ?? []
+    : [];
 
-  const filteredSections =
-    useMemo(() => {
+  // Search menu items.
+  const filteredSections = useMemo(() => {
+    const query = search.trim().toLowerCase();
 
-      const query =
-        search
-          .trim()
-          .toLowerCase()
+    if (!query) {
+      return sections;
+    }
 
-      if (!query) {
-        return sections
+    return sections
+      .map((section) => {
+        const items = section.items.filter((item) => {
+          const label = item.label.toLowerCase();
+          const href = item.href?.toLowerCase() ?? "";
+
+          return (
+            label.includes(query) ||
+            href.includes(query)
+          );
+        });
+
+        return {
+          ...section,
+          items,
+        };
+      })
+      .filter((section) => section.items.length > 0);
+  }, [sections, search]);
+
+  function toggleSection(title: string) {
+    setExpanded((current) => {
+      if (current.includes(title)) {
+        return current.filter((item) => item !== title);
       }
 
-      return sections
-        .map(
-          (
-            section
-          ) => {
-
-            const items =
-              section.items.filter(
-                (item) => {
-
-                  const label =
-                    item.label
-                      .toLowerCase()
-
-                  const href =
-                    item.href
-                      ?.toLowerCase() ??
-                    ""
-
-                  return (
-                    label.includes(
-                      query
-                    ) ||
-                    href.includes(
-                      query
-                    )
-                  )
-
-                }
-              )
-
-            return {
-              ...section,
-              items,
-            }
-
-          }
-        )
-        .filter(
-          (
-            section
-          ) =>
-            section.items.length >
-            0
-        )
-
-    }, [
-      sections,
-      search,
-    ])
-
-  /* ========================================================
-     TOGGLE SECTION
-  ======================================================== */
-
-  function toggleSection(
-    title: string
-  ) {
-
-    setExpanded(
-      (current) => {
-
-        if (
-          current.includes(
-            title
-          )
-        ) {
-
-          return current.filter(
-            (item) =>
-              item !== title
-          )
-
-        }
-
-        return [
-          ...current,
-          title,
-        ]
-
-      }
-    )
-
+      return [...current, title];
+    });
   }
 
-  /* ========================================================
-     ACTIVE ROUTE
-  ======================================================== */
-
-  function isActive(
-    href?: string
-  ) {
-
-    if (!href) {
-      return false
-    }
+  // Match the dashboard root exactly. Other menu entries
+  // can match their nested detail pages.
+  function isActive(href?: string) {
+    if (!href) return false;
 
     if (
-      href ===
-      "/admin/dashboard"
+      href === "/admin/dashboard" ||
+      href === "/admin/ai-sales"
     ) {
-
-      return (
-        pathname ===
-        href
-      )
-
+      return pathname === href;
     }
 
     return (
       pathname === href ||
-      pathname.startsWith(
-        `${href}/`
-      )
-    )
-
+      pathname.startsWith(`${href}/`)
+    );
   }
 
-  /* ========================================================
-     MENU ITEM
-  ======================================================== */
+  function renderMenuItem(item: AdminMenuItem) {
+    const active = isActive(item.href);
 
-  function renderMenuItem(
-    item: AdminMenuItem
-  ) {
-
-    const active =
-      isActive(
-        item.href
-      )
-
-    if (
-      item.children &&
-      item.children.length >
-        0
-    ) {
-
+    if (item.children && item.children.length > 0) {
       return (
-        <div
-          key={
-            item.label
-          }
-          className="space-y-1"
-        >
-
+        <div key={item.label} className="space-y-1">
           <div
             className={clsx(
               "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium",
-              "text-slate-700"
+              "text-slate-700",
             )}
           >
+            <item.icon size={18} className="shrink-0" />
 
-            <item.icon
-              size={18}
-              className="shrink-0"
-            />
-
-            {!collapsed && (
-              <span>
-                {item.label}
-              </span>
-            )}
-
+            {!collapsed && <span>{item.label}</span>}
           </div>
 
           {!collapsed && (
             <div className="ml-5 space-y-1">
-
-              {item.children.map(
-                (
-                  child
-                ) =>
-                  renderMenuItem(
-                    child
-                  )
+              {item.children.map((child) =>
+                renderMenuItem(child),
               )}
-
             </div>
           )}
-
         </div>
-      )
-
+      );
     }
 
     return (
       <Link
-        key={
-          item.label
-        }
-        href={
-          item.href ??
-          "#"
-        }
+        key={item.label}
+        href={item.href ?? "#"}
+        aria-current={active ? "page" : undefined}
         className={clsx(
           "group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",
           active
             ? "bg-orange-50 text-orange-600"
-            : "text-slate-700 hover:bg-slate-50 hover:text-orange-600"
+            : "text-slate-700 hover:bg-slate-50 hover:text-orange-600",
         )}
       >
-
         <item.icon
           size={18}
           className={clsx(
             "shrink-0",
             active
               ? "text-orange-500"
-              : "text-slate-500 group-hover:text-orange-500"
+              : "text-slate-500 group-hover:text-orange-500",
           )}
         />
 
         {!collapsed && (
-          <span className="truncate">
-            {item.label}
-          </span>
+          <span className="truncate">{item.label}</span>
         )}
 
-        {!collapsed &&
-          item.badge && (
-            <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-              {item.badge}
-            </span>
-          )}
-
+        {!collapsed && item.badge && (
+          <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+            {item.badge}
+          </span>
+        )}
       </Link>
-    )
-
+    );
   }
 
-  /* ========================================================
-     LOADING STATE
-  ======================================================== */
-
   if (loading) {
-
     return (
       <aside
         className={clsx(
           "flex h-screen shrink-0 flex-col border-r border-slate-200 bg-white",
-          collapsed
-            ? "w-[76px]"
-            : "w-[300px]"
+          collapsed ? "w-[76px]" : "w-[300px]",
         )}
       >
-
         <div className="flex h-[88px] items-center border-b border-slate-200 px-5">
-
           <div className="h-10 w-10 animate-pulse rounded-xl bg-slate-100" />
 
           {!collapsed && (
             <div className="ml-3 space-y-2">
-
               <div className="h-4 w-28 animate-pulse rounded bg-slate-100" />
-
               <div className="h-3 w-36 animate-pulse rounded bg-slate-100" />
-
             </div>
           )}
-
         </div>
 
         <div className="space-y-3 p-4">
-
-          {Array.from({
-            length: 8,
-          }).map(
-            (_, index) => (
-              <div
-                key={index}
-                className="h-10 animate-pulse rounded-xl bg-slate-50"
-              />
-            )
-          )}
-
+          {Array.from({ length: 8 }).map((_, index) => (
+            <div
+              key={index}
+              className="h-10 animate-pulse rounded-xl bg-slate-50"
+            />
+          ))}
         </div>
-
       </aside>
-    )
-
+    );
   }
-
-  /* ========================================================
-     SIDEBAR
-  ======================================================== */
 
   return (
     <aside
       className={clsx(
-        "flex h-screen shrink-0 flex-col border-r border-slate-200 bg-white",
-        collapsed
-          ? "w-[76px]"
-          : "w-[300px]"
+        "relative flex h-screen shrink-0 flex-col border-r border-slate-200 bg-white",
+        collapsed ? "w-[76px]" : "w-[300px]",
       )}
     >
-
-      {/* ==================================================
-          BRAND
-      ================================================== */}
-
+      {/* Brand */}
       <div className="flex h-[88px] shrink-0 items-center border-b border-slate-200 px-5">
-
         <Link
           href={
-            menuRole ===
-            ROLE.SUPER_ADMIN
+            menuRole === ROLE.SUPER_ADMIN
               ? "/admin/dashboard"
               : "/admin/data-entry/dashboard"
           }
           className="flex min-w-0 items-center gap-3"
         >
-
           <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-white">
-
             <Image
               src="/logo.png"
               alt="KoniqTech"
@@ -667,36 +409,25 @@ const sections: AdminMenuSection[] =
               sizes="44px"
               className="object-contain"
             />
-
           </div>
 
           {!collapsed && (
             <div className="min-w-0">
-
               <div className="truncate text-lg font-bold text-slate-950">
                 KoniqTech
               </div>
-
               <div className="truncate text-xs text-slate-500">
                 Platform Administration
               </div>
-
             </div>
           )}
-
         </Link>
-
       </div>
 
-      {/* ==================================================
-          SEARCH
-      ================================================== */}
-
+      {/* Search */}
       {!collapsed && (
         <div className="shrink-0 border-b border-slate-100 p-4">
-
           <div className="relative">
-
             <Search
               size={17}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
@@ -704,158 +435,77 @@ const sections: AdminMenuSection[] =
 
             <input
               value={search}
-              onChange={(event) =>
-                setSearch(
-                  event.target.value
-                )
-              }
+              onChange={(event) => setSearch(event.target.value)}
               placeholder="Search menu..."
               className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm outline-none transition focus:border-orange-300 focus:bg-white"
             />
-
           </div>
-
         </div>
       )}
 
-      {/* ==================================================
-          MENU
-      ================================================== */}
-
+      {/* Menu */}
       <nav className="min-h-0 flex-1 overflow-y-auto p-3">
-
         <div className="space-y-5">
+          {filteredSections.map((section) => {
+            const open = expanded.includes(section.title);
 
-          {filteredSections.map(
-            (
-              section
-            ) => {
+            return (
+              <div key={section.title}>
+                {!collapsed && (
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(section.title)}
+                    aria-expanded={open}
+                    className="mb-1 flex w-full items-center justify-between px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                  >
+                    <span>{section.title}</span>
 
-              const open =
-                expanded.includes(
-                  section.title
-                )
+                    {open ? (
+                      <ChevronDown size={14} />
+                    ) : (
+                      <ChevronRight size={14} />
+                    )}
+                  </button>
+                )}
 
-              return (
-                <div
-                  key={
-                    section.title
-                  }
-                >
-
-                  {/* SECTION HEADER */}
-
-                  {!collapsed && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toggleSection(
-                          section.title
-                        )
-                      }
-                      className="mb-1 flex w-full items-center justify-between px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400"
-                    >
-
-                      <span>
-                        {
-                          section.title
-                        }
-                      </span>
-
-                      {open ? (
-                        <ChevronDown
-                          size={14}
-                        />
-                      ) : (
-                        <ChevronRight
-                          size={14}
-                        />
-                      )}
-
-                    </button>
-                  )}
-
-                  {/* ITEMS */}
-
-                  {(collapsed ||
-                    open) && (
-                    <div className="space-y-1">
-
-                      {section.items.map(
-                        (
-                          item
-                        ) =>
-                          renderMenuItem(
-                            item
-                          )
-                      )}
-
-                    </div>
-                  )}
-
-                </div>
-              )
-
-            }
-          )}
-
+                {(collapsed || open) && (
+                  <div className="space-y-1">
+                    {section.items.map((item) =>
+                      renderMenuItem(item),
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
-        {/* =================================================
-            NO RESULTS
-        ================================================= */}
-
-        {filteredSections.length ===
-          0 && (
+        {filteredSections.length === 0 && (
           <div className="px-3 py-8 text-center text-sm text-slate-400">
             No menu items found.
           </div>
         )}
-
       </nav>
 
-      {/* ==================================================
-          FOOTER
-      ================================================== */}
-
+      {/* Footer */}
       <div className="shrink-0 border-t border-slate-200">
-<SidebarFooter />
-
+        <SidebarFooter />
       </div>
 
-      {/* ==================================================
-          COLLAPSE CONTROL
-      ================================================== */}
-
+      {/* Collapse control */}
       <button
         type="button"
-        onClick={() =>
-          setCollapsed(
-            (value) =>
-              !value
-          )
-        }
+        onClick={() => setCollapsed((value) => !value)}
         className="absolute bottom-24 left-[calc(100%-14px)] z-20 flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition hover:text-orange-600"
         aria-label={
-          collapsed
-            ? "Expand sidebar"
-            : "Collapse sidebar"
+          collapsed ? "Expand sidebar" : "Collapse sidebar"
         }
       >
-
-        {collapsed ? (
-          <ChevronRight
-            size={15}
-          />
-        ) : (
-          <ChevronRight
-            size={15}
-            className="rotate-180"
-          />
-        )}
-
+        <ChevronRight
+          size={15}
+          className={collapsed ? "" : "rotate-180"}
+        />
       </button>
-
     </aside>
-  )
+  );
 }

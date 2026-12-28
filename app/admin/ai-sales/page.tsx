@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   Clock3,
   Compass,
-  Globe2,
   Mail,
   MessageSquareText,
   Phone,
@@ -33,6 +32,14 @@ type MetricCardProps = {
   value: number;
   description: string;
   icon: ReactNode;
+};
+
+type RecentTask = {
+  id: string;
+  title: string;
+  taskType: string;
+  status: string;
+  createdAt: Date;
 };
 
 function formatNumber(value: number) {
@@ -118,8 +125,8 @@ export default async function AISalesCommandCenterPage() {
     redirect("/login");
   }
 
-  // Only the Super Admin controls the AI Sales Workforce.
   const user = session.user as typeof session.user & {
+    id?: string;
     role?: string;
     accountType?: string;
     status?: string;
@@ -144,82 +151,130 @@ export default async function AISalesCommandCenterPage() {
   const emptyMetrics = {
     totalAgents: 0,
     activeAgents: 0,
-    activeWorkflows: 0,
+    activeCampaigns: 0,
     pendingApprovals: 0,
-    executions24h: 0,
+    tasks24h: 0,
     conversations: 0,
     totalLeads: 0,
   };
 
   let metrics = { ...emptyMetrics };
-
-  let recentExecutions: Array<{
-    id: string;
-    feature: string;
-    status: string;
-    model: string | null;
-    createdAt: Date;
-  }> = [];
-
+  let recentTasks: RecentTask[] = [];
   let databaseAvailable = true;
+  let workspaceEnabled = false;
 
   try {
-    const [
-      totalAgents,
-      activeAgents,
-      activeWorkflows,
-      pendingApprovals,
-      executions24h,
-      conversations,
-      totalLeads,
-      executions,
-    ] = await Promise.all([
-      prisma.aiAgent.count(),
+    // The AI Sales Workforce belongs to the platform organization.
+    const platformOrganization = await prisma.organization.findUnique({
+      where: {
+        slug: "platform",
+      },
+      select: {
+        id: true,
+      },
+    });
 
-      prisma.aiAgent.count({
-        where: { status: "active" },
-      }),
+    if (!platformOrganization) {
+      throw new Error("PLATFORM_ORGANIZATION_NOT_FOUND");
+    }
 
-      prisma.aiWorkflow.count({
-        where: { status: "active" },
-      }),
+    const workspace = await prisma.salesAIWorkspace.findUnique({
+      where: {
+        organizationId: platformOrganization.id,
+      },
+      select: {
+        id: true,
+        enabled: true,
+      },
+    });
 
-      prisma.aiApproval.count({
-        where: { status: "pending" },
-      }),
+    if (workspace) {
+      workspaceEnabled = workspace.enabled;
 
-      prisma.aiExecution.count({
-        where: { createdAt: { gte: since } },
-      }),
+      const [
+        totalAgents,
+        activeAgents,
+        activeCampaigns,
+        pendingApprovals,
+        tasks24h,
+        conversations,
+        tasks,
+      ] = await Promise.all([
+        prisma.salesAIAgent.count({
+          where: {
+            workspaceId: workspace.id,
+          },
+        }),
 
-      prisma.aiConversation.count(),
+        prisma.salesAIAgent.count({
+          where: {
+            workspaceId: workspace.id,
+            status: "active",
+          },
+        }),
 
-      prisma.lead.count(),
+        prisma.salesAICampaign.count({
+          where: {
+            workspaceId: workspace.id,
+            status: "active",
+          },
+        }),
 
-      prisma.aiExecution.findMany({
-        take: 6,
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          feature: true,
-          status: true,
-          model: true,
-          createdAt: true,
-        },
-      }),
-    ]);
+        prisma.salesAIApproval.count({
+          where: {
+            workspaceId: workspace.id,
+            status: "pending",
+          },
+        }),
 
-    metrics = {
-      totalAgents,
-      activeAgents,
-      activeWorkflows,
-      pendingApprovals,
-      executions24h,
-      conversations,
-      totalLeads,
-    };
+        prisma.salesAITask.count({
+          where: {
+            workspaceId: workspace.id,
+            createdAt: {
+              gte: since,
+            },
+          },
+        }),
 
-    recentExecutions = executions;
+        prisma.salesAIConversation.count({
+          where: {
+            workspaceId: workspace.id,
+          },
+        }),
+
+        prisma.salesAITask.findMany({
+          where: {
+            workspaceId: workspace.id,
+          },
+          take: 6,
+          orderBy: {
+            createdAt: "desc",
+          },
+          select: {
+            id: true,
+            title: true,
+            taskType: true,
+            status: true,
+            createdAt: true,
+          },
+        }),
+      ]);
+
+      metrics = {
+        ...metrics,
+        totalAgents,
+        activeAgents,
+        activeCampaigns,
+        pendingApprovals,
+        tasks24h,
+        conversations,
+      };
+
+      recentTasks = tasks;
+    }
+
+    // Existing CRM lead count is retained.
+    metrics.totalLeads = await prisma.lead.count();
   } catch (error) {
     databaseAvailable = false;
 
@@ -241,7 +296,7 @@ export default async function AISalesCommandCenterPage() {
       title: "CRM Data Agent",
       description:
         "Organize prospect records, detect duplicates and maintain sales data.",
-      icon: <DatabaseIcon />,
+      icon: <Workflow size={20} />,
       phase: "Phase 3",
     },
     {
@@ -290,7 +345,6 @@ export default async function AISalesCommandCenterPage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-7">
-
       {/* Header */}
       <section className="overflow-hidden rounded-3xl bg-slate-950 px-6 py-8 text-white shadow-sm sm:px-8">
         <div className="flex flex-col justify-between gap-7 lg:flex-row lg:items-center">
@@ -348,6 +402,28 @@ export default async function AISalesCommandCenterPage() {
         </div>
       )}
 
+      {/* Workspace status */}
+      <section className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center">
+        <div>
+          <h2 className="font-semibold text-slate-950">
+            AI Sales Workforce workspace
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            The workspace and agent activation are controlled separately.
+          </p>
+        </div>
+
+        <span
+          className={`inline-flex w-fit items-center rounded-full px-3 py-1.5 text-xs font-semibold ${
+            workspaceEnabled
+              ? "bg-emerald-50 text-emerald-700"
+              : "bg-amber-50 text-amber-700"
+          }`}
+        >
+          {workspaceEnabled ? "Enabled" : "Disabled"}
+        </span>
+      </section>
+
       {/* Metrics */}
       <section>
         <div className="mb-4">
@@ -355,7 +431,7 @@ export default async function AISalesCommandCenterPage() {
             Workforce overview
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Current platform-wide AI activity from the database.
+            Live metrics from the AI Sales Workforce database.
           </p>
         </div>
 
@@ -368,9 +444,9 @@ export default async function AISalesCommandCenterPage() {
           />
 
           <MetricCard
-            title="Active workflows"
-            value={metrics.activeWorkflows}
-            description="Workflows marked active"
+            title="Active campaigns"
+            value={metrics.activeCampaigns}
+            description="Campaigns marked active"
             icon={<Workflow size={18} />}
           />
 
@@ -382,9 +458,9 @@ export default async function AISalesCommandCenterPage() {
           />
 
           <MetricCard
-            title="Executions · 24 hours"
-            value={metrics.executions24h}
-            description="Recorded AI execution activity"
+            title="Tasks · 24 hours"
+            value={metrics.tasks24h}
+            description="AI workforce tasks created"
             icon={<Zap size={18} />}
           />
         </div>
@@ -412,7 +488,7 @@ export default async function AISalesCommandCenterPage() {
             {formatNumber(metrics.conversations)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Recorded AI conversations
+            Conversations in the AI Sales workspace
           </p>
         </div>
 
@@ -504,7 +580,7 @@ export default async function AISalesCommandCenterPage() {
 
             <p className="mt-1 text-sm leading-6 text-slate-600">
               The Super Admin is the default demo presenter.
-              The Calendar Agent will check the Super Admin's
+              The Calendar Agent will check the Super Admin&apos;s
               availability. If unavailable, it will request
               manual presenter assignment instead of
               automatically transferring the appointment.
@@ -513,16 +589,16 @@ export default async function AISalesCommandCenterPage() {
         </div>
       </section>
 
-      {/* Recent executions */}
+      {/* Recent tasks */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-slate-950">
-              Recent AI executions
+              Recent AI workforce tasks
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              Latest recorded AI execution activity.
+              Latest tasks recorded in the AI Sales workspace.
             </p>
           </div>
 
@@ -532,7 +608,7 @@ export default async function AISalesCommandCenterPage() {
           </span>
         </div>
 
-        {recentExecutions.length === 0 ? (
+        {recentTasks.length === 0 ? (
           <div className="mt-5 rounded-xl bg-slate-50 px-4 py-9 text-center">
             <Activity
               className="mx-auto text-slate-400"
@@ -540,12 +616,12 @@ export default async function AISalesCommandCenterPage() {
             />
 
             <p className="mt-2 text-sm font-medium text-slate-700">
-              No AI execution records yet
+              No AI workforce tasks yet
             </p>
 
             <p className="mt-1 text-xs text-slate-500">
-              Recorded executions will appear here when
-              AI features run.
+              Tasks will appear here when the AI workforce
+              begins processing approved work.
             </p>
           </div>
         ) : (
@@ -554,10 +630,10 @@ export default async function AISalesCommandCenterPage() {
               <thead>
                 <tr className="border-b border-slate-100 text-xs uppercase tracking-wide text-slate-400">
                   <th className="px-3 py-3 font-medium">
-                    Feature
+                    Task
                   </th>
                   <th className="px-3 py-3 font-medium">
-                    Model
+                    Type
                   </th>
                   <th className="px-3 py-3 font-medium">
                     Status
@@ -569,17 +645,16 @@ export default async function AISalesCommandCenterPage() {
               </thead>
 
               <tbody>
-                {recentExecutions.map((execution) => {
+                {recentTasks.map((task) => {
                   const normalizedStatus =
-                    execution.status.toLowerCase();
+                    task.status.toLowerCase();
 
                   const failed =
                     normalizedStatus.includes("fail") ||
                     normalizedStatus.includes("error");
 
                   const completed =
-                    normalizedStatus === "completed" ||
-                    normalizedStatus === "success";
+                    normalizedStatus === "completed";
 
                   const statusClass = failed
                     ? "bg-rose-50 text-rose-700"
@@ -589,27 +664,27 @@ export default async function AISalesCommandCenterPage() {
 
                   return (
                     <tr
-                      key={execution.id}
+                      key={task.id}
                       className="border-b border-slate-50 last:border-0"
                     >
                       <td className="px-3 py-3 font-medium text-slate-800">
-                        {execution.feature}
+                        {task.title}
                       </td>
 
                       <td className="px-3 py-3 text-slate-500">
-                        {execution.model || "—"}
+                        {task.taskType}
                       </td>
 
                       <td className="px-3 py-3">
                         <span
                           className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClass}`}
                         >
-                          {execution.status}
+                          {task.status}
                         </span>
                       </td>
 
                       <td className="px-3 py-3 text-slate-500">
-                        {formatDate(execution.createdAt)}
+                        {formatDate(task.createdAt)}
                       </td>
                     </tr>
                   );
@@ -621,14 +696,10 @@ export default async function AISalesCommandCenterPage() {
       </section>
 
       <p className="text-xs leading-5 text-slate-400">
-        Metrics are platform-wide database totals. The dashboard
-        does not activate agents, send outreach, place calls,
-        book appointments or change campaign settings.
+        Metrics are read from the platform AI Sales workspace.
+        This dashboard does not activate agents, send outreach,
+        place calls, book appointments or change campaign settings.
       </p>
     </div>
   );
-}
-
-function DatabaseIcon() {
-  return <Globe2 size={20} />;
 }

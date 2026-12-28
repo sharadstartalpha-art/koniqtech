@@ -1,7 +1,5 @@
 
-import { NextResponse } from "next/server";
-import type { Session } from "next-auth";
-
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
 import { runAiCore } from "@/shared/lib/ai/core";
@@ -11,54 +9,111 @@ export const dynamic = "force-dynamic";
 
 const MAX_MESSAGE_LENGTH = 6000;
 const MAX_HISTORY_MESSAGES = 10;
-const MAX_HISTORY_ITEM_LENGTH = 4000;
+const MAX_CONVERSATIONS = 50;
+
+type SessionUser = {
+  id?: string | null;
+  role?: string | null;
+};
+
+type AdminContext = {
+  userId: string;
+  organizationId: string;
+};
 
 type ChatMessage = {
   role: "user" | "assistant";
   content: string;
 };
 
-type DirectorSessionUser = Session["user"] & {
-  role?: string;
-  status?: string;
-  accountType?: string;
-};
-
-function isSuperAdmin(session: Session | null): boolean {
-  const user = session?.user as DirectorSessionUser | undefined;
-
-  if (!user) return false;
-
-  return (
-    String(user.role ?? "").trim().toLowerCase() === "super_admin" &&
-    String(user.status ?? "").trim().toLowerCase() === "active" &&
-    String(user.accountType ?? "").trim().toLowerCase() === "internal"
-  );
+function jsonError(error: string, status: number) {
+  return NextResponse.json({ success: false, error }, { status });
 }
 
-function parseHistory(value: unknown): ChatMessage[] {
-  if (!Array.isArray(value)) return [];
+async function authorizeSuperAdmin(): Promise<
+  { admin: AdminContext } | { response: NextResponse }
+> {
+  const session = await auth();
+  const sessionUser = session?.user as SessionUser | undefined;
 
-  return value
-    .slice(-MAX_HISTORY_MESSAGES)
-    .flatMap((item): ChatMessage[] => {
-      if (!item || typeof item !== "object") return [];
+  const userId =
+    typeof sessionUser?.id === "string"
+      ? sessionUser.id.trim()
+      : "";
 
-      const record = item as Record<string, unknown>;
+  if (!userId) {
+    return {
+      response: jsonError("Please sign in again.", 401),
+    };
+  }
 
-      if (record.role !== "user" && record.role !== "assistant") {
-        return [];
-      }
+  if (
+    String(sessionUser?.role ?? "").trim().toLowerCase() !==
+    "super_admin"
+  ) {
+    return {
+      response: jsonError(
+        "Only the platform Super Admin can use the AI Director.",
+        403,
+      ),
+    };
+  }
 
-      const content =
-        typeof record.content === "string"
-          ? record.content.trim().slice(0, MAX_HISTORY_ITEM_LENGTH)
-          : "";
-
-      if (!content) return [];
-
-      return [{ role: record.role, content }];
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: { slug: "platform" },
+      select: { id: true },
     });
+
+  if (!platformOrganization) {
+    return {
+      response: jsonError(
+        "Platform organization could not be found.",
+        403,
+      ),
+    };
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      orgId: true,
+      role: true,
+      status: true,
+    },
+  });
+
+  if (
+    !user ||
+    String(user.role).trim().toLowerCase() !== "super_admin" ||
+    user.status !== "active" ||
+    user.orgId !== platformOrganization.id
+  ) {
+    return {
+      response: jsonError(
+        "Active platform Super Admin access is required.",
+        403,
+      ),
+    };
+  }
+
+  return {
+    admin: {
+      userId: user.id,
+      organizationId: platformOrganization.id,
+    },
+  };
+}
+
+async function getWorkspace(organizationId: string) {
+  return prisma.salesAIWorkspace.findUnique({
+    where: { organizationId },
+    select: {
+      id: true,
+      name: true,
+    },
+  });
 }
 
 function toSafeNumber(value: unknown): number {
@@ -326,25 +381,147 @@ Be commercially practical, direct and clear.
 Use headings and concise lists where helpful.
 `;
 
-export async function POST(request: Request) {
-  try {
-    const session = await auth();
+function parseConversationId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
 
-    if (!session?.user) {
-      return NextResponse.json(
-        { error: "Please sign in to use the AI Sales Director." },
-        { status: 401 },
-      );
+  const id = value.trim();
+
+  if (!id || id.length > 100) return null;
+
+  return id;
+}
+
+/**
+ * GET /api/admin/ai-sales/director
+ *
+ * GET without conversationId:
+ * Returns the Super Admin's saved conversation list.
+ *
+ * GET with conversationId:
+ * Returns the messages in that conversation.
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const authorization = await authorizeSuperAdmin();
+
+    if ("response" in authorization) {
+      return authorization.response;
     }
 
-    if (!isSuperAdmin(session as Session)) {
-      return NextResponse.json(
-        {
-          error:
-            "Only an active internal Super Admin can access the AI Sales Director.",
+    const workspace = await getWorkspace(
+      authorization.admin.organizationId,
+    );
+
+    if (!workspace) {
+      return NextResponse.json({
+        success: true,
+        conversations: [],
+        messages: [],
+      });
+    }
+
+    const conversationId = parseConversationId(
+      request.nextUrl.searchParams.get("conversationId"),
+    );
+
+    if (conversationId) {
+      const conversation =
+        await prisma.salesAIConversation.findFirst({
+          where: {
+            id: conversationId,
+            workspaceId: workspace.id,
+            ownerUserId: authorization.admin.userId,
+          },
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            channel: true,
+            createdAt: true,
+            updatedAt: true,
+            messages: {
+              orderBy: { createdAt: "asc" },
+              select: {
+                id: true,
+                role: true,
+                content: true,
+                model: true,
+                createdAt: true,
+              },
+            },
+          },
+        });
+
+      if (!conversation) {
+        return jsonError("Conversation not found.", 404);
+      }
+
+      return NextResponse.json({
+        success: true,
+        conversation: {
+          id: conversation.id,
+          title: conversation.title,
+          status: conversation.status,
+          channel: conversation.channel,
+          createdAt: conversation.createdAt,
+          updatedAt: conversation.updatedAt,
         },
-        { status: 403 },
-      );
+        messages: conversation.messages,
+      });
+    }
+
+    const conversations =
+      await prisma.salesAIConversation.findMany({
+        where: {
+          workspaceId: workspace.id,
+          ownerUserId: authorization.admin.userId,
+        },
+        orderBy: { updatedAt: "desc" },
+        take: MAX_CONVERSATIONS,
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          channel: true,
+          createdAt: true,
+          updatedAt: true,
+          _count: {
+            select: { messages: true },
+          },
+        },
+      });
+
+    return NextResponse.json({
+      success: true,
+      conversations,
+    });
+  } catch (error) {
+    console.error("AI Director GET error:", error);
+
+    return jsonError(
+      "Unable to load saved AI Director conversations.",
+      500,
+    );
+  }
+}
+
+/**
+ * POST /api/admin/ai-sales/director
+ *
+ * Body:
+ * {
+ *   message: string,
+ *   conversationId?: string
+ * }
+ *
+ * Both the user message and AI response are stored in PostgreSQL.
+ */
+export async function POST(request: NextRequest) {
+  try {
+    const authorization = await authorizeSuperAdmin();
+
+    if ("response" in authorization) {
+      return authorization.response;
     }
 
     const contentLength = Number(
@@ -353,14 +530,11 @@ export async function POST(request: Request) {
 
     if (
       Number.isFinite(contentLength) &&
-      contentLength > 64_000
+      contentLength > 64000
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "The request is too large. Please shorten the conversation.",
-        },
-        { status: 413 },
+      return jsonError(
+        "The request is too large.",
+        413,
       );
     }
 
@@ -369,22 +543,20 @@ export async function POST(request: Request) {
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json(
-        { error: "Invalid request body." },
-        { status: 400 },
-      );
+      return jsonError("Invalid request body.", 400);
     }
 
-    if (!body || typeof body !== "object") {
-      return NextResponse.json(
-        { error: "Invalid request body." },
-        { status: 400 },
-      );
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body)
+    ) {
+      return jsonError("Invalid request body.", 400);
     }
 
     const payload = body as {
       message?: unknown;
-      history?: unknown;
+      conversationId?: unknown;
     };
 
     const message =
@@ -393,42 +565,124 @@ export async function POST(request: Request) {
         : "";
 
     if (!message) {
-      return NextResponse.json(
-        { error: "Please enter a message for the AI Director." },
-        { status: 400 },
+      return jsonError(
+        "Please enter a message for the AI Director.",
+        400,
       );
     }
 
     if (message.length > MAX_MESSAGE_LENGTH) {
-      return NextResponse.json(
-        {
-          error: `Your message must be ${MAX_MESSAGE_LENGTH} characters or fewer.`,
-        },
-        { status: 400 },
+      return jsonError(
+        `Your message must be ${MAX_MESSAGE_LENGTH} characters or fewer.`,
+        400,
       );
     }
 
     if (!process.env.OPENAI_API_KEY?.trim()) {
-      return NextResponse.json(
-        {
-          error:
-            "The AI Director is not configured. OPENAI_API_KEY is missing.",
-        },
-        { status: 503 },
+      return jsonError(
+        "The AI Director is not configured. OPENAI_API_KEY is missing.",
+        503,
       );
     }
 
-    const history = parseHistory(payload.history);
+    const workspace = await getWorkspace(
+      authorization.admin.organizationId,
+    );
 
-    const priorMessages = history
-      .filter((item) => item.content !== message)
-      .slice(-(MAX_HISTORY_MESSAGES - 1));
+    if (!workspace) {
+      return jsonError(
+        "The platform AI Sales Workspace does not exist. Please configure the workspace before using the Director.",
+        409,
+      );
+    }
+
+    const requestedConversationId = parseConversationId(
+      payload.conversationId,
+    );
+
+    let conversation;
+
+    if (requestedConversationId) {
+      conversation =
+        await prisma.salesAIConversation.findFirst({
+          where: {
+            id: requestedConversationId,
+            workspaceId: workspace.id,
+            ownerUserId: authorization.admin.userId,
+          },
+          select: {
+            id: true,
+            title: true,
+          },
+        });
+
+      if (!conversation) {
+        return jsonError(
+          "Conversation not found or access denied.",
+          404,
+        );
+      }
+    } else {
+      conversation =
+        await prisma.salesAIConversation.create({
+          data: {
+            workspaceId: workspace.id,
+            ownerUserId: authorization.admin.userId,
+            title: message.slice(0, 90),
+            status: "active",
+            channel: "text",
+          },
+          select: {
+            id: true,
+            title: true,
+          },
+        });
+    }
+
+    // Load actual saved messages from the database.
+    const previousMessages =
+      await prisma.salesAIMessage.findMany({
+        where: {
+          conversationId: conversation.id,
+        },
+        orderBy: { createdAt: "desc" },
+        take: MAX_HISTORY_MESSAGES,
+        select: {
+          role: true,
+          content: true,
+        },
+      });
+
+    const history: ChatMessage[] = previousMessages
+      .reverse()
+      .flatMap((item): ChatMessage[] => {
+        if (
+          item.role !== "user" &&
+          item.role !== "assistant"
+        ) {
+          return [];
+        }
+
+        return [{
+          role: item.role,
+          content: item.content,
+        }];
+      });
+
+    // Save the user message before generating the response.
+    await prisma.salesAIMessage.create({
+      data: {
+        conversationId: conversation.id,
+        role: "user",
+        content: message,
+      },
+    });
 
     const businessSnapshot =
       await getDirectorBusinessSnapshot();
 
     const conversationPrompt = [
-      ...priorMessages.map((item) =>
+      ...history.map((item) =>
         `${item.role === "assistant" ? "AI Director" : "User"}: ${item.content}`,
       ),
       `User: ${message}`,
@@ -448,16 +702,39 @@ export async function POST(request: Request) {
     const reply = runtimeResult.answer?.trim();
 
     if (!reply) {
-      return NextResponse.json(
-        {
-          error:
-            "The AI Director returned an empty response. Please try again.",
-        },
-        { status: 502 },
+      return jsonError(
+        "The AI Director returned an empty response. Your question has been saved; please try again.",
+        502,
       );
     }
 
+    // Save the assistant response.
+    await prisma.salesAIMessage.create({
+      data: {
+        conversationId: conversation.id,
+        role: "assistant",
+        content: reply,
+        model: runtimeResult.model,
+        inputTokens: runtimeResult.inputTokens,
+        outputTokens: runtimeResult.outputTokens,
+        metadata: {
+          generatedAt: businessSnapshot.generatedAt,
+          reportingPeriod: businessSnapshot.reportingPeriod,
+          estimatedCost: runtimeResult.estimatedCost,
+        },
+      },
+    });
+
+    // Update the conversation's last activity.
+    await prisma.salesAIConversation.update({
+      where: { id: conversation.id },
+      data: { updatedAt: new Date() },
+    });
+
     return NextResponse.json({
+      success: true,
+      conversationId: conversation.id,
+      conversationTitle: conversation.title,
       reply,
       model: runtimeResult.model,
       generatedAt: businessSnapshot.generatedAt,
@@ -472,20 +749,18 @@ export async function POST(request: Request) {
 
       capabilities: {
         liveBusinessData: true,
+        persistentConversations: true,
         dataScope: "aggregate platform metrics",
         readOnly: true,
         canExecuteActions: false,
       },
     });
   } catch (error) {
-    console.error("AI Sales Director API error:", error);
+    console.error("AI Sales Director POST error:", error);
 
-    return NextResponse.json(
-      {
-        error:
-          "The AI Sales Director is temporarily unavailable. Please try again.",
-      },
-      { status: 500 },
+    return jsonError(
+      "The AI Sales Director is temporarily unavailable. Please try again.",
+      500,
     );
   }
 }

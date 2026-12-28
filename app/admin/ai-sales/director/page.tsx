@@ -2,7 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import {
   ArrowUp,
   Bot,
@@ -144,6 +144,223 @@ const SEND_COMMANDS = [
 
 function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+
+function cleanMarkdownForSpeech(value: string) {
+  return value
+    .replace(/```[\w-]*\s*([\s\S]*?)```/g, "$1 ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/^\s*\d+[.)]\s+/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, "$1")
+    .replace(/(?<!_)_(?!\s)(.+?)(?<!\s)_(?!_)/g, "$1")
+    .replace(/~~(.*?)~~/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, " ")
+    .replace(/\|/g, ", ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, ". ")
+    .replace(/\n/g, ". ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([,;:])(?=\S)/g, "$1 ")
+    .replace(/\.\s*\./g, ".")
+    .trim();
+}
+
+function renderInlineMarkdown(value: string, keyPrefix: string) {
+  const tokenPattern = /(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\*[^*]+\*|_[^_]+_|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))/g;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let index = 0;
+
+  while ((match = tokenPattern.exec(value)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(value.slice(lastIndex, match.index));
+    }
+
+    const token = match[0];
+    const key = `${keyPrefix}-${index++}`;
+
+    if (token.startsWith("**") || token.startsWith("__")) {
+      parts.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("~~")) {
+      parts.push(<del key={key}>{token.slice(2, -2)}</del>);
+    } else if (token.startsWith("`")) {
+      parts.push(
+        <code key={key} className="rounded bg-slate-200/70 px-1 py-0.5 text-[0.9em]">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith("[") && match[2] && match[3]) {
+      parts.push(
+        <a
+          key={key}
+          href={match[3]}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-indigo-600 underline underline-offset-2"
+        >
+          {match[2]}
+        </a>,
+      );
+    } else {
+      parts.push(<em key={key}>{token.slice(1, -1)}</em>);
+    }
+
+    lastIndex = tokenPattern.lastIndex;
+  }
+
+  if (lastIndex < value.length) {
+    parts.push(value.slice(lastIndex));
+  }
+
+  return parts;
+}
+
+function MarkdownMessage({ content }: { content: string }) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      index += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      const language = trimmed.slice(3).trim();
+      const codeLines: string[] = [];
+      index += 1;
+      while (index < lines.length && !lines[index].trim().startsWith("```")) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      index += 1;
+      blocks.push(
+        <pre
+          key={`block-${index}`}
+          className="my-3 overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs leading-5 text-slate-100"
+        >
+          {language && (
+            <span className="mb-2 block text-[10px] uppercase tracking-wide text-slate-400">
+              {language}
+            </span>
+          )}
+          <code>{codeLines.join("\n")}</code>
+        </pre>,
+      );
+      continue;
+    }
+
+    const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      const className =
+        level <= 2
+          ? "mt-3 mb-1 text-base font-bold text-slate-900"
+          : "mt-2 mb-1 text-sm font-bold text-slate-900";
+      blocks.push(
+        <div key={`block-${index}`} className={className}>
+          {renderInlineMarkdown(heading[2], `heading-${index}`)}
+        </div>,
+      );
+      index += 1;
+      continue;
+    }
+
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items: ReactNode[] = [];
+      while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
+        const item = lines[index].trim().replace(/^[-*+]\s+/, "");
+        items.push(
+          <li key={`li-${index}`} className="pl-1">
+            {renderInlineMarkdown(item, `list-${index}`)}
+          </li>,
+        );
+        index += 1;
+      }
+      blocks.push(
+        <ul key={`block-${index}`} className="my-2 list-disc space-y-1 pl-5">
+          {items}
+        </ul>,
+      );
+      continue;
+    }
+
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const items: ReactNode[] = [];
+      while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
+        const item = lines[index].trim().replace(/^\d+[.)]\s+/, "");
+        items.push(
+          <li key={`li-${index}`} className="pl-1">
+            {renderInlineMarkdown(item, `ordered-${index}`)}
+          </li>,
+        );
+        index += 1;
+      }
+      blocks.push(
+        <ol key={`block-${index}`} className="my-2 list-decimal space-y-1 pl-5">
+          {items}
+        </ol>,
+      );
+      continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      const quoteLines: string[] = [];
+      while (index < lines.length && lines[index].trim().startsWith(">")) {
+        quoteLines.push(lines[index].trim().replace(/^>\s?/, ""));
+        index += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`block-${index}`}
+          className="my-2 border-l-2 border-indigo-300 pl-3 text-slate-600"
+        >
+          {quoteLines.map((quote, quoteIndex) => (
+            <p key={`quote-${quoteIndex}`}>
+              {renderInlineMarkdown(quote, `quote-${index}-${quoteIndex}`)}
+            </p>
+          ))}
+        </blockquote>,
+      );
+      continue;
+    }
+
+    const paragraph: string[] = [trimmed];
+    index += 1;
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      !/^(#{1,6})\s+/.test(lines[index].trim()) &&
+      !/^```/.test(lines[index].trim()) &&
+      !/^[-*+]\s+/.test(lines[index].trim()) &&
+      !/^\d+[.)]\s+/.test(lines[index].trim()) &&
+      !lines[index].trim().startsWith(">")
+    ) {
+      paragraph.push(lines[index].trim());
+      index += 1;
+    }
+
+    blocks.push(
+      <p key={`block-${index}`} className="my-1 whitespace-pre-wrap break-words">
+        {renderInlineMarkdown(paragraph.join(" "), `paragraph-${index}`)}
+      </p>,
+    );
+  }
+
+  return <div className="space-y-1">{blocks}</div>;
 }
 
 function formatTime(date: Date) {
@@ -529,7 +746,10 @@ export default function AiSalesDirectorPage() {
 
     window.speechSynthesis.cancel();
 
-    const utterance = new SpeechSynthesisUtterance(reply);
+    const spokenReply = cleanMarkdownForSpeech(reply);
+    if (!spokenReply) return;
+
+    const utterance = new SpeechSynthesisUtterance(spokenReply);
     utterance.lang = languageRef.current;
     utterance.rate = speechRateRef.current;
 
@@ -1116,9 +1336,13 @@ export default function AiSalesDirectorPage() {
                           : "rounded-bl-md border border-slate-200 bg-slate-50 text-slate-800"
                       }`}
                     >
-                      <p className="whitespace-pre-wrap break-words">
-                        {message.content}
-                      </p>
+                      {message.role === "assistant" ? (
+                        <MarkdownMessage content={message.content} />
+                      ) : (
+                        <p className="whitespace-pre-wrap break-words">
+                          {message.content}
+                        </p>
+                      )}
                       <div
                         className={`mt-2 text-[10px] ${
                           message.role === "user"

@@ -574,16 +574,15 @@ export default function WorkforceAgentDetailPage() {
                 />
               </Field>
 
-              <Field label="Agent type">
+              <Field
+                label="Agent type"
+                hint="Agent type is assigned from the approved workforce catalogue and cannot be changed here."
+              >
                 <input
-                  className={inputClass}
-                  value={agentType}
-                  onChange={(e) => {
-                    setAgentType(e.target.value);
-                    markDirty();
-                  }}
-                  maxLength={80}
-                  required
+                  className={`${inputClass} cursor-not-allowed bg-gray-50 text-gray-500`}
+                  value={agentType.replaceAll("_", " ")}
+                  readOnly
+                  aria-readonly="true"
                 />
               </Field>
 
@@ -837,15 +836,21 @@ export default function WorkforceAgentDetailPage() {
 
             <p className="mt-2 text-xs leading-5 text-gray-500">
               These controls affect the agent's operating status. Activation
-              is managed separately through an approval-controlled workflow.
+              is never available here and must use the separate approval-controlled workflow.
             </p>
+
+            {dirty && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
+                Save or reset your configuration changes before changing the agent status.
+              </div>
+            )}
 
             <div className="mt-5 space-y-3">
               {canPause && (
                 <button
                   type="button"
                   onClick={() => void handleStatusChange("paused")}
-                  disabled={statusUpdating}
+                  disabled={statusUpdating || dirty}
                   className="w-full rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-700 hover:bg-orange-100 disabled:opacity-50"
                 >
                   {statusUpdating ? "Updating..." : "Ⅱ Pause agent"}
@@ -856,7 +861,7 @@ export default function WorkforceAgentDetailPage() {
                 <button
                   type="button"
                   onClick={() => void handleStatusChange("disabled")}
-                  disabled={statusUpdating}
+                  disabled={statusUpdating || dirty}
                   className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
                 >
                   {statusUpdating ? "Updating..." : "Disable agent"}
@@ -872,8 +877,9 @@ export default function WorkforceAgentDetailPage() {
 
               {agent.status === "draft" && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800">
-                  This agent is still a draft. It cannot execute work until
-                  the activation and approval workflow is completed.
+                  This agent is still a draft. It cannot execute tasks, contact prospects,
+                  or access external services until the separate activation and approval
+                  workflow has been completed.
                 </div>
               )}
 

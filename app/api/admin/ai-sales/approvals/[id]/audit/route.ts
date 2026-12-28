@@ -78,7 +78,7 @@ async function authorizeAdmin() {
 
   const role = normalize(user.role);
 
-  if (role !== "super_admin" && role !== "owner") {
+ if (role !== "super_admin") {
     return {
       user: null,
       response: jsonError(

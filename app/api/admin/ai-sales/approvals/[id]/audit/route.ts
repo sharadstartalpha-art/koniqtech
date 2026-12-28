@@ -12,95 +12,132 @@ type RouteContext = {
 };
 
 type SessionUser = {
-  id?: string;
-  orgId?: string;
-  role?: string;
-  status?: string;
-  accountType?: string;
+  id?: string | null;
+  role?: string | null;
 };
 
-function jsonError(message: string, status: number) {
+function jsonError(
+  error: string,
+  status: number,
+  code?: string,
+) {
   return NextResponse.json(
     {
       success: false,
-      error: message,
+      error,
+      ...(code ? { code } : {}),
     },
     { status },
   );
 }
 
-function normalize(value: unknown): string {
-  return typeof value === "string"
-    ? value.trim().toLowerCase()
-    : "";
-}
-
-async function authorizeAdmin() {
+async function authorizeSuperAdmin(): Promise<
+  | {
+      admin: {
+        userId: string;
+        organizationId: string;
+      };
+    }
+  | {
+      response: NextResponse;
+    }
+> {
   const session = await auth();
-  const user = session?.user as SessionUser | undefined;
+  const sessionUser = session?.user as
+    | SessionUser
+    | undefined;
 
-  if (!user?.id?.trim()) {
-    return {
-      user: null,
-      response: jsonError("Authentication is required.", 401),
-    };
-  }
+  const userId =
+    typeof sessionUser?.id === "string"
+      ? sessionUser.id.trim()
+      : "";
 
-  if (normalize(user.accountType) !== "internal") {
+  if (!userId) {
     return {
-      user: null,
       response: jsonError(
-        "This account cannot access AI approval audit records.",
-        403,
+        "Authentication required.",
+        401,
+        "UNAUTHORIZED",
       ),
     };
   }
 
-  if (normalize(user.status) !== "active") {
+  if (
+    String(sessionUser?.role ?? "")
+      .trim()
+      .toLowerCase() !== "super_admin"
+  ) {
     return {
-      user: null,
-      response: jsonError("Your user account is not active.", 403),
-    };
-  }
-
-  const orgId =
-    typeof user.orgId === "string" ? user.orgId.trim() : "";
-
-  if (!orgId) {
-    return {
-      user: null,
       response: jsonError(
-        "An organization account is required.",
+        "Internal Super Admin access is required.",
         403,
+        "FORBIDDEN",
       ),
     };
   }
 
-  const role = normalize(user.role);
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: {
+        slug: "platform",
+      },
+      select: {
+        id: true,
+      },
+    });
 
- if (role !== "super_admin") {
+  if (!platformOrganization) {
     return {
-      user: null,
       response: jsonError(
-        "You do not have permission to view AI approval audit records.",
+        "Platform organization could not be found.",
         403,
+        "PLATFORM_NOT_FOUND",
+      ),
+    };
+  }
+
+  const user = await prisma.user.findUnique({
+    where: {
+      id: userId,
+    },
+    select: {
+      id: true,
+      orgId: true,
+      role: true,
+      status: true,
+    },
+  });
+
+  if (
+    !user ||
+    String(user.role).trim().toLowerCase() !==
+      "super_admin" ||
+    user.status !== "active" ||
+    user.orgId !== platformOrganization.id
+  ) {
+    return {
+      response: jsonError(
+        "Active platform Super Admin access is required.",
+        403,
+        "PLATFORM_ACCESS_DENIED",
       ),
     };
   }
 
   return {
-    user: {
-      id: user.id.trim(),
-      orgId,
+    admin: {
+      userId: user.id,
+      organizationId: platformOrganization.id,
     },
-    response: null,
   };
 }
 
 /**
  * GET /api/admin/ai-sales/approvals/[id]/audit
  *
- * Returns the audit history for a specific AI approval request.
+ * Returns the audit history for one AI Sales Workforce
+ * approval request.
+ *
  * This endpoint is read-only.
  */
 export async function GET(
@@ -108,10 +145,10 @@ export async function GET(
   context: RouteContext,
 ) {
   try {
-    const { user, response } = await authorizeAdmin();
+    const authorization = await authorizeSuperAdmin();
 
-    if (response || !user) {
-      return response;
+    if ("response" in authorization) {
+      return authorization.response;
     }
 
     const { id: rawApprovalId } = await context.params;
@@ -122,69 +159,145 @@ export async function GET(
         : "";
 
     if (!approvalId || approvalId.length > 191) {
-      return jsonError("A valid approval ID is required.", 400);
+      return jsonError(
+        "A valid approval ID is required.",
+        400,
+        "INVALID_APPROVAL_ID",
+      );
     }
 
-    const approval = await prisma.aiApproval.findFirst({
-      where: {
-        id: approvalId,
-        orgId: user.orgId,
-      },
-      select: {
-        id: true,
-        actionType: true,
-        description: true,
-        status: true,
-        createdAt: true,
-        approvedAt: true,
-        rejectedAt: true,
-        expiresAt: true,
-      },
-    });
+    const workspace =
+      await prisma.salesAIWorkspace.findUnique({
+        where: {
+          organizationId:
+            authorization.admin.organizationId,
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+      });
+
+    if (!workspace) {
+      return jsonError(
+        "AI Sales Workforce workspace was not found.",
+        404,
+        "WORKSPACE_NOT_FOUND",
+      );
+    }
+
+    const approval =
+      await prisma.salesAIApproval.findFirst({
+        where: {
+          id: approvalId,
+          workspaceId: workspace.id,
+        },
+        select: {
+          id: true,
+          workspaceId: true,
+          taskId: true,
+          requestedById: true,
+          decidedById: true,
+          actionType: true,
+          description: true,
+          status: true,
+          decisionNote: true,
+          expiresAt: true,
+          decidedAt: true,
+          createdAt: true,
+          updatedAt: true,
+
+          requestedBy: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+
+          decidedBy: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+        },
+      });
 
     if (!approval) {
-      return jsonError("Approval request not found.", 404);
+      return jsonError(
+        "Approval request not found.",
+        404,
+        "APPROVAL_NOT_FOUND",
+      );
     }
 
-    const auditLogs = await prisma.auditLog.findMany({
-      where: {
-        orgId: user.orgId,
-        entity: "AiApproval",
-        entityId: approvalId,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-      take: 100,
-      select: {
-        id: true,
-        userId: true,
-        action: true,
-        entity: true,
-        entityId: true,
-        metadata: true,
-        createdAt: true,
-      },
-    });
+    const auditLogs =
+      await prisma.salesAIAuditLog.findMany({
+        where: {
+          workspaceId: workspace.id,
+          resourceType: "SalesAIApproval",
+          resourceId: approval.id,
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+        take: 100,
+        select: {
+          id: true,
+          actorUserId: true,
+          actorType: true,
+          agentId: true,
+          action: true,
+          resourceType: true,
+          resourceId: true,
+          details: true,
+          ipAddress: true,
+          userAgent: true,
+          createdAt: true,
+
+          actor: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+        },
+      });
 
     return NextResponse.json({
       success: true,
+
+      workspace,
+
       approval,
+
+      // auditLogs is the canonical property used by the
+      // approval audit page.
+      auditLogs,
+
+      // Keep this alias for compatibility with existing
+      // consumers that may read "audit".
       audit: auditLogs,
+
       summary: {
         totalEvents: auditLogs.length,
-        latestEventAt: auditLogs[0]?.createdAt ?? null,
+        latestEventAt:
+          auditLogs[0]?.createdAt ?? null,
       },
     });
   } catch (error) {
     console.error(
-      "GET /api/admin/ai-sales/approvals/[id]/audit error:",
+      "[AI_SALES_APPROVAL_AUDIT_GET]",
       error,
     );
 
     return jsonError(
       "Unable to retrieve approval audit history.",
       500,
+      "APPROVAL_AUDIT_FAILED",
     );
   }
 }

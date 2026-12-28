@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import prisma from "@/shared/lib/prisma";
+import { getSalesAIAgentTypes } from "@/shared/lib/ai-sales/agent-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -448,7 +449,21 @@ export async function PATCH(
         );
       }
 
-      data.agentType = body.agentType.trim();
+      const normalizedAgentType = body.agentType.trim().toLowerCase();
+      const knownAgentTypes = getSalesAIAgentTypes();
+      const isKnownAgentType =
+        normalizedAgentType === "custom" ||
+        knownAgentTypes.some((knownType) => knownType === normalizedAgentType);
+
+      if (!isKnownAgentType) {
+        return jsonError(
+          "Agent type is not available in the KoniqTech agent catalogue.",
+          400,
+          "UNKNOWN_AGENT_TYPE",
+        );
+      }
+
+      data.agentType = normalizedAgentType;
       markChanged("agentType");
     }
 
@@ -653,41 +668,50 @@ export async function PATCH(
         );
       }
 
-      if (
-        existing.status === "disabled" &&
-        requestedStatus !== "disabled"
-      ) {
+      if (!isAgentStatus(existing.status)) {
         return jsonError(
-          "A disabled agent cannot be re-enabled through this endpoint.",
-          403,
-          "DISABLED_AGENT_LOCKED",
+          "The agent has an unsupported stored status and requires administrator review.",
+          409,
+          "UNKNOWN_CURRENT_STATUS",
         );
       }
 
-      if (
-        existing.status === "draft" &&
-        !["draft", "disabled"].includes(requestedStatus)
-      ) {
+      const currentStatus = existing.status;
+      const allowedTransitions: Record<AgentStatus, readonly AgentStatus[]> = {
+        draft: ["draft", "disabled"],
+        active: ["paused", "disabled"],
+        paused: ["paused", "disabled"],
+        disabled: ["disabled"],
+        error: ["disabled"],
+      };
+
+      if (!allowedTransitions[currentStatus].includes(requestedStatus)) {
+        const code =
+          currentStatus === "draft"
+            ? "DRAFT_ACTIVATION_REQUIRED"
+            : currentStatus === "disabled"
+              ? "DISABLED_AGENT_LOCKED"
+              : currentStatus === "error"
+                ? "ERROR_AGENT_REVIEW_REQUIRED"
+                : "INVALID_STATUS_TRANSITION";
+
         return jsonError(
-          "Draft agents must complete the activation approval workflow before operating.",
+          currentStatus === "draft"
+            ? "Draft agents must complete the separate activation approval workflow before operating."
+            : currentStatus === "disabled"
+              ? "A disabled agent cannot be re-enabled through this endpoint."
+              : currentStatus === "error"
+                ? "An agent in error state must be reviewed through the restricted recovery workflow."
+                : "This agent status transition is not permitted.",
           403,
-          "DRAFT_ACTIVATION_REQUIRED",
+          code,
         );
       }
 
-      if (
-        existing.status === "error" &&
-        requestedStatus !== "disabled"
-      ) {
-        return jsonError(
-          "An agent in error state must be reviewed before status changes.",
-          403,
-          "ERROR_AGENT_REVIEW_REQUIRED",
-        );
+      if (requestedStatus !== currentStatus) {
+        data.status = requestedStatus;
+        markChanged("status");
       }
-
-      data.status = requestedStatus;
-      markChanged("status");
     }
 
     if (changedFields.length === 0) {

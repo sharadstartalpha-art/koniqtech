@@ -248,12 +248,13 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
     ],
   },
 
+
   /* ------------------------------------------------------ */
-  /* AI Sales Partner */
+  /* AI Sales Workforce */
   /* ------------------------------------------------------ */
 
   {
-    title: "AI Sales Partner",
+    title: "AI Sales Workforce",
     items: [
       {
         label: "Dashboard",
@@ -261,39 +262,9 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         icon: LayoutDashboard,
       },
       {
-        label: "Partners",
-        href: "/admin/ai-sales/partners",
-        icon: Building2,
-      },
-      {
         label: "Agents",
-        href: "/admin/ai-sales/agents",
+        href: "/admin/ai-sales/workforce",
         icon: Bot,
-      },
-      {
-        label: "Lead Discovery",
-        href: "/admin/ai-sales/lead-discovery",
-        icon: Target,
-      },
-      {
-        label: "Qualification",
-        href: "/admin/ai-sales/qualification",
-        icon: UserCheck,
-      },
-      {
-        label: "Campaigns",
-        href: "/admin/ai-sales/campaigns",
-        icon: Megaphone,
-      },
-      {
-        label: "Follow-ups",
-        href: "/admin/ai-sales/follow-ups",
-        icon: Mail,
-      },
-      {
-        label: "Demos",
-        href: "/admin/ai-sales/demos",
-        icon: Presentation,
       },
       {
         label: "Approvals",
@@ -301,29 +272,9 @@ export const SUPER_ADMIN_MENU: AdminMenuSection[] = [
         icon: ShieldCheck,
       },
       {
-        label: "Workforce",
-        href: "/admin/ai-sales/workforce",
-        icon: Users,
-      },
-      {
-        label: "Director",
+        label: "AI Director",
         href: "/admin/ai-sales/director",
         icon: MessageSquare,
-      },
-      {
-        label: "Reports",
-        href: "/admin/ai-sales/reports",
-        icon: BarChart3,
-      },
-      {
-        label: "Market Intelligence",
-        href: "/admin/ai-sales/market-intelligence",
-        icon: TrendingUp,
-      },
-      {
-        label: "Settings",
-        href: "/admin/ai-sales/settings",
-        icon: Settings,
       },
     ],
   },

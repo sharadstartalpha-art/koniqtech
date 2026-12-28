@@ -6,22 +6,19 @@ import { prisma } from "@/shared/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type SessionUser = {
-  id?: string | null;
-  orgId?: string | null;
-  role?: string | null;
-  status?: string | null;
-  accountType?: string | null;
-};
-
 type RouteContext = {
   params: Promise<{ id: string }>;
+};
+
+type SessionUser = {
+  id?: string | null;
+  role?: string | null;
 };
 
 function jsonError(
   error: string,
   status: number,
-  code?: string
+  code?: string,
 ) {
   return NextResponse.json(
     {
@@ -29,14 +26,14 @@ function jsonError(
       error,
       ...(code ? { code } : {}),
     },
-    { status }
+    { status },
   );
 }
 
 function getPayloadAgentId(payload: unknown): string | null {
   if (
-    !payload ||
     typeof payload !== "object" ||
+    payload === null ||
     Array.isArray(payload)
   ) {
     return null;
@@ -52,8 +49,8 @@ function getPayloadAgentId(payload: unknown): string | null {
   }
 
   if (
-    data.agent &&
     typeof data.agent === "object" &&
+    data.agent !== null &&
     !Array.isArray(data.agent)
   ) {
     const agent = data.agent as Record<string, unknown>;
@@ -71,85 +68,98 @@ function getPayloadAgentId(payload: unknown): string | null {
 
 async function authorizeSuperAdmin() {
   const session = await auth();
-  const user = session?.user as SessionUser | undefined;
+  const sessionUser = session?.user as SessionUser | undefined;
 
   const userId =
-    typeof user?.id === "string" ? user.id.trim() : "";
-
-  const orgId =
-    typeof user?.orgId === "string" ? user.orgId.trim() : "";
-
-  const role =
-    typeof user?.role === "string"
-      ? user.role.trim().toLowerCase()
-      : "";
-
-  const status =
-    typeof user?.status === "string"
-      ? user.status.trim().toLowerCase()
-      : "";
-
-  const accountType =
-    typeof user?.accountType === "string"
-      ? user.accountType.trim().toLowerCase()
+    typeof sessionUser?.id === "string"
+      ? sessionUser.id.trim()
       : "";
 
   if (!userId) {
     return {
-      response: jsonError("Unauthorized.", 401, "UNAUTHORIZED"),
-    } as const;
-  }
-
-  // Only the internal platform Super Admin can access
-  // the AI Sales Workforce approval inbox.
-  if (role !== "super_admin" || accountType !== "internal") {
-    return {
       response: jsonError(
-        "Super Admin access is required.",
-        403,
-        "FORBIDDEN"
+        "Authentication required.",
+        401,
+        "UNAUTHORIZED",
       ),
     } as const;
   }
 
-  if (status !== "active") {
+  if (
+    String(sessionUser?.role ?? "").trim().toLowerCase() !==
+    "super_admin"
+  ) {
     return {
       response: jsonError(
-        "Your user account is not active.",
+        "Platform Super Admin access is required.",
         403,
-        "ACCOUNT_INACTIVE"
+        "FORBIDDEN",
       ),
     } as const;
   }
 
-  if (!orgId) {
+  const platformOrganization =
+    await prisma.organization.findUnique({
+      where: {
+        slug: "platform",
+      },
+      select: {
+        id: true,
+      },
+    });
+
+  if (!platformOrganization) {
     return {
       response: jsonError(
-        "Organization context is required.",
+        "Platform organization could not be found.",
         403,
-        "MISSING_ORGANIZATION"
+        "PLATFORM_NOT_FOUND",
+      ),
+    } as const;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: {
+      id: userId,
+    },
+    select: {
+      id: true,
+      orgId: true,
+      role: true,
+      status: true,
+    },
+  });
+
+  if (
+    !user ||
+    String(user.role).trim().toLowerCase() !== "super_admin" ||
+    user.status !== "active" ||
+    user.orgId !== platformOrganization.id
+  ) {
+    return {
+      response: jsonError(
+        "Active platform Super Admin access is required.",
+        403,
+        "PLATFORM_ACCESS_DENIED",
       ),
     } as const;
   }
 
   return {
-    userId,
-    orgId,
+    userId: user.id,
+    organizationId: platformOrganization.id,
   } as const;
 }
 
 /**
  * GET /api/admin/ai-sales/approvals/[id]
  *
- * Retrieves one approval request belonging to the
- * authenticated Super Admin's organization.
- *
+ * Retrieves one AI Sales Workforce approval request.
  * This endpoint is read-only.
- * It does not approve, reject, or execute actions.
  */
 export async function GET(
   _request: NextRequest,
-  context: RouteContext
+  context: RouteContext,
 ) {
   try {
     const admin = await authorizeSuperAdmin();
@@ -169,14 +179,73 @@ export async function GET(
       return jsonError(
         "A valid approval ID is required.",
         400,
-        "INVALID_APPROVAL_ID"
+        "INVALID_APPROVAL_ID",
       );
     }
 
-    const approval = await prisma.aiApproval.findFirst({
+    const workspace = await prisma.salesAIWorkspace.findUnique({
+      where: {
+        organizationId: admin.organizationId,
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    if (!workspace) {
+      return jsonError(
+        "AI Sales Workforce workspace was not found.",
+        404,
+        "WORKSPACE_NOT_FOUND",
+      );
+    }
+
+    const approval = await prisma.salesAIApproval.findFirst({
       where: {
         id: approvalId,
-        orgId: admin.orgId,
+        workspaceId: workspace.id,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        taskId: true,
+        requestedById: true,
+        decidedById: true,
+        actionType: true,
+        description: true,
+        payload: true,
+        status: true,
+        decisionNote: true,
+        expiresAt: true,
+        decidedAt: true,
+        createdAt: true,
+        updatedAt: true,
+
+        requestedBy: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+
+        decidedBy: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+
+        task: {
+          select: {
+            id: true,
+            title: true,
+            taskType: true,
+            status: true,
+          },
+        },
       },
     });
 
@@ -184,7 +253,7 @@ export async function GET(
       return jsonError(
         "Approval request not found.",
         404,
-        "APPROVAL_NOT_FOUND"
+        "APPROVAL_NOT_FOUND",
       );
     }
 
@@ -193,27 +262,25 @@ export async function GET(
     let agent = null;
 
     if (agentId) {
-      agent = await prisma.aiAgent.findFirst({
+      agent = await prisma.salesAIAgent.findFirst({
         where: {
           id: agentId,
-          orgId: admin.orgId,
+          workspaceId: workspace.id,
         },
         select: {
           id: true,
           name: true,
           slug: true,
+          agentType: true,
           status: true,
-          description: true,
         },
       });
     }
 
-    const now = new Date();
-
     const isExpired =
       approval.status === "pending" &&
       approval.expiresAt !== null &&
-      approval.expiresAt.getTime() <= now.getTime();
+      approval.expiresAt.getTime() <= Date.now();
 
     const effectiveStatus = isExpired
       ? "expired"
@@ -221,6 +288,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
+      workspace,
       approval: {
         ...approval,
         status: effectiveStatus,
@@ -236,14 +304,14 @@ export async function GET(
     });
   } catch (error) {
     console.error(
-      "GET /api/admin/ai-sales/approvals/[id] error:",
-      error
+      "[AI_SALES_APPROVAL_DETAIL_GET]",
+      error,
     );
 
     return jsonError(
-      "Unable to retrieve this approval request.",
+      "Unable to retrieve this AI Sales approval request.",
       500,
-      "APPROVAL_DETAIL_FAILED"
+      "APPROVAL_DETAIL_FAILED",
     );
   }
 }
